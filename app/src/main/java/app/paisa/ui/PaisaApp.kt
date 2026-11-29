@@ -71,7 +71,9 @@ fun PaisaApp() {
     ) { padding ->
         NavHost(nav, startDestination = Tab.HOME.route, modifier = Modifier.padding(padding)) {
             Tab.entries.forEach { tab ->
-                composable(tab.route) { EmptyState(tab.label, tab.emptyText) }
+                composable(tab.route) {
+                    if (tab == Tab.LEDGER) CollectedSmsScreen() else EmptyState(tab.label, tab.emptyText)
+                }
             }
         }
     }
