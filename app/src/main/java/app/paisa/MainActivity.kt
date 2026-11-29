@@ -16,6 +16,8 @@ import androidx.fragment.app.FragmentActivity
 import app.paisa.ui.LockedScreen
 import app.paisa.ui.PaisaApp
 import app.paisa.ui.theme.PaisaTheme
+import app.paisa.sms.CatchUpWorker
+import app.paisa.sms.InboxScanner
 
 class MainActivity : FragmentActivity() {
 
@@ -24,9 +26,11 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this)
         // Keep balances out of the recent-apps screenshot and screen recordings.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
+        if (InboxScanner.hasPermission(this)) runCatching { CatchUpWorker.schedule(this) }.onFailure { CrashLog.record(this, it) }
         setContent {
             PaisaTheme {
                 if (unlocked) PaisaApp() else LockedScreen(onUnlock = ::promptUnlock)

@@ -15,7 +15,12 @@ The app needs Android 14 or later.
 
 Phase 0: app shell with five tabs (Home, Ledger, Budget, Wealth, Settings), app lock with fingerprint or
 screen lock, screenshots blocked, no cloud backup of data. Every screen starts empty: there is no sample
-data. SMS reading arrives in Phase 1.
+data.
+
+Phase 1a (SMS collector): after a disclosure screen, Paisa keeps every bank or card transaction SMS as it
+arrives (plus a 15-minute catch-up and an inbox scan), so messages can be deleted from Messages. The Ledger
+tab lists them and can export them as text. OTPs, offers and personal SMS are never stored. Parsing into
+transactions follows once per-bank templates are built from these collected messages.
 
 ## For developers
 
