@@ -20,6 +20,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -29,7 +31,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import app.paisa.CrashLog
 import app.paisa.sms.CatchUpWorker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import app.paisa.sms.InboxScanner
 import app.paisa.sms.RawSms
 import app.paisa.sms.SmsStore
@@ -49,15 +55,28 @@ fun CollectedSmsScreen() {
     var askedOnce by remember { mutableStateOf(false) }
     var lastScan by remember { mutableStateOf<String?>(null) }
 
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    // Inbox scans run off the main thread; any failure is shown on screen instead of crashing.
+    fun scanInbox() {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    CatchUpWorker.schedule(context)
+                    InboxScanner.scan(context, full = true)
+                }
+            }
+            result.onSuccess { lastScan = "Found $it new in your inbox"; error = null }
+                .onFailure { CrashLog.record(context, it); error = "Scan failed: ${it.javaClass.simpleName}: ${it.message}" }
+            refresh++
+        }
+    }
+
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         askedOnce = true
         granted = InboxScanner.hasPermission(context)
-        if (granted) {
-            CatchUpWorker.schedule(context)
-            val added = InboxScanner.scan(context, full = true)
-            lastScan = "Found $added in your inbox"
-            refresh++
-        }
+        if (granted) scanInbox()
     }
 
     LifecycleResumeEffect(Unit) {
@@ -69,7 +88,11 @@ fun CollectedSmsScreen() {
     if (!granted) {
         Disclosure(
             askedOnce = askedOnce,
-            onAllow = { launcher.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)) },
+            onAllow = {
+                runCatching { launcher.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)) }
+                    .onFailure { CrashLog.record(context, it); askedOnce = true; error = "${it.javaClass.simpleName}: ${it.message}" }
+            },
+            error = error,
             onOpenSettings = {
                 context.startActivity(
                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
@@ -79,8 +102,14 @@ fun CollectedSmsScreen() {
         return
     }
 
-    val store = SmsStore.get(context)
-    val rows = remember(refresh) { store.all() }
+    var rows by remember { mutableStateOf<List<RawSms>>(emptyList()) }
+    LaunchedEffect(refresh) {
+        rows = withContext(Dispatchers.IO) {
+            runCatching { SmsStore.get(context).all() }
+                .onFailure { CrashLog.record(context, it); error = "Could not read saved SMS: ${it.message}" }
+                .getOrDefault(emptyList())
+        }
+    }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("Collected bank SMS", style = MaterialTheme.typography.headlineSmall)
@@ -93,12 +122,11 @@ fun CollectedSmsScreen() {
         lastScan?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
         }
+        error?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp))
+        }
         Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = {
-                val added = InboxScanner.scan(context, full = true)
-                lastScan = "Found $added new in your inbox"
-                refresh++
-            }) { Text("Scan inbox") }
+            OutlinedButton(onClick = { scanInbox() }) { Text("Scan inbox") }
             Button(enabled = rows.isNotEmpty(), onClick = { share(context, rows) }) { Text("Export") }
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -108,7 +136,7 @@ fun CollectedSmsScreen() {
 }
 
 @Composable
-private fun Disclosure(askedOnce: Boolean, onAllow: () -> Unit, onOpenSettings: () -> Unit) {
+private fun Disclosure(askedOnce: Boolean, onAllow: () -> Unit, onOpenSettings: () -> Unit, error: String?) {
     Column(
         Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.Center,
@@ -122,6 +150,9 @@ private fun Disclosure(askedOnce: Boolean, onAllow: () -> Unit, onOpenSettings: 
             modifier = Modifier.padding(top = 12.dp),
         )
         Button(onClick = onAllow, modifier = Modifier.padding(top = 24.dp)) { Text("Allow SMS access") }
+        error?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+        }
         if (askedOnce) {
             Text(
                 "If Android blocked the request: open App info, tap the three-dot menu, choose " +

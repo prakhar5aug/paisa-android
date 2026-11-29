@@ -20,6 +20,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -46,6 +47,7 @@ private enum class Tab(val route: String, val label: String, val icon: ImageVect
 
 @Composable
 fun PaisaApp() {
+    LastCrashDialog()
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
@@ -109,4 +111,32 @@ fun LockedScreen(onUnlock: () -> Unit) {
         Text("Paisa is locked", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 16.dp))
         Button(onClick = onUnlock, modifier = Modifier.padding(top = 24.dp)) { Text("Unlock") }
     }
+}
+
+/** After a crash, offers to share the saved stack trace so it can be fixed. */
+@Composable
+private fun LastCrashDialog() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var trace by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(app.paisa.CrashLog.read(context)) }
+    val text = trace ?: return
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { app.paisa.CrashLog.clear(context); trace = null },
+        title = { Text("Paisa closed unexpectedly last time") },
+        text = { Text("Share the error report so it can be fixed. It contains no SMS or amounts.") },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_SUBJECT, "Paisa error report")
+                    putExtra(android.content.Intent.EXTRA_TEXT, text)
+                }
+                context.startActivity(android.content.Intent.createChooser(send, "Share error report"))
+                app.paisa.CrashLog.clear(context)
+                trace = null
+            }) { Text("Share report") }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = { app.paisa.CrashLog.clear(context); trace = null }) { Text("Dismiss") }
+        },
+    )
 }
