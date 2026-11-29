@@ -1,0 +1,26 @@
+# Paisa
+
+A personal finance tracker for Android in India. It reads bank and card SMS on the phone, keeps a private
+ledger, and syncs with your own Google Sheet. The full plan is in the project's Android app plan doc.
+
+## Install on your phone
+
+1. Open the latest release on this repo's **Releases** page on your phone and download the `.apk`.
+2. Tap it and allow "Install unknown apps" for your browser or Files app when asked.
+3. Later updates install over the old app the same way, and your data stays.
+
+The app needs Android 14 or later.
+
+## Status
+
+Phase 0: app shell with five tabs (Home, Ledger, Budget, Wealth, Settings), app lock with fingerprint or
+screen lock, screenshots blocked, no cloud backup of data. Every screen starts empty: there is no sample
+data. SMS reading arrives in Phase 1.
+
+## For developers
+
+- `core-parser`: pure Kotlin, SMS filtering, parsing and dedupe keys. Run `./gradlew :core-parser:test`.
+- `app`: Jetpack Compose UI. Build with `./gradlew :app:assembleRelease` (minSdk 34, targetSdk 35).
+- `keystore/paisa-sideload.jks`: shared signing key so each build installs over the last one. It lives in
+  this private repo only; swap it for a secret-held release key before any public or Play Store release.
+- GitHub Actions builds the APK on every push and publishes a release from `main`.
