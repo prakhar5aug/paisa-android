@@ -22,6 +22,11 @@ arrives (plus a 15-minute catch-up and an inbox scan), so messages can be delete
 tab lists them and can export them as text. OTPs, offers and personal SMS are never stored. Parsing into
 transactions follows once per-bank templates are built from these collected messages.
 
+Phase 1b (SMS parser): `SmsParser` reads ICICI (account, credit card, prepaid, FASTag), HDFC (account,
+card), SBI, Equitas, SBM, AU, Amex, BOBCARD, IndusInd, Canara and Axis formats into transactions. The
+Ledger tab lists them with this month's money in and out; duplicate SMS are merged by dedupe key, and
+bank SMS in an unknown format go to a "Couldn't read" list that can be shared for a new template.
+
 ## For developers
 
 - `core-parser`: pure Kotlin, SMS filtering, parsing and dedupe keys. Run `./gradlew :core-parser:test`.

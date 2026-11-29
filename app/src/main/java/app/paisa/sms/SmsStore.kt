@@ -53,6 +53,20 @@ class SmsStore private constructor(context: Context) :
         return writableDatabase.insertWithOnConflict("sms_raw", null, values, SQLiteDatabase.CONFLICT_IGNORE) != -1L
     }
 
+    /** Sets the `parsed` column: yes, no (deliberately ignored) or needs_review. */
+    fun setParsed(values: Map<String, String>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            values.forEach { (rawId, parsed) ->
+                db.update("sms_raw", ContentValues().apply { put("parsed", parsed) }, "raw_id = ?", arrayOf(rawId))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun count(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM sms_raw", null).use {
         it.moveToFirst(); it.getInt(0)
     }
