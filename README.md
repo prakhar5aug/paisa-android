@@ -27,14 +27,17 @@ card), SBI, Equitas, SBM, AU, Amex, BOBCARD, IndusInd, Canara and Axis formats i
 Ledger tab lists them with this month's money in and out; duplicate SMS are merged by dedupe key, and
 bank SMS in an unknown format go to a "Couldn't read" list that can be shared for a new template.
 
-Phase 2 (budget and transfers): moves between your own accounts are paired (same amount on two of your
-accounts within a few days, matched on reference or account digits when the SMS has them) and left out
-of spending, and so are credit card bill payments, including CRED payments with no card SMS. Spends get a
-category from merchant keywords, from the account's job (the bank that pays only one budget line), or from
-your own choice on the row, optionally "always" for that payee. The Budget tab holds monthly lines with
-carry-forward of unspent budget and the web dashboard's signals, plus yearly bills set aside 1/12 a month
-in their own fund. A plan can be pasted as text. The database is now encrypted with SQLCipher, with the
-key held by the Android Keystore; SMS kept by earlier versions move across on first start.
+Phase 2 (ledger, transfers and Sheet sync): the app now has two tabs, Ledger and Settings; budgets and
+wealth live in the Google Sheet and web dashboard. Moves between your own accounts are paired (same amount
+on two of your accounts within a few days, matched on reference or account digits when the SMS has them)
+and are not counted as spending. Credit card bill payments are left out too, including CRED payments with no
+card SMS. Spends get a category from merchant keywords, from the account's job (a bank that pays only one
+category), or from your own choice on the row, optionally "always" for that payee. The Ledger filters by
+date range and category and has a "Needs category" list. Sync sends spends and transfers with their
+categories to the Spends tab of your own Google Sheet through a small Apps Script you add to the sheet
+(Settings has the script and steps), and brings back categories you change there plus the sheet's
+Categories tab. The database is encrypted with SQLCipher, with the key held by the Android Keystore; SMS
+kept by earlier versions move across on first start.
 
 ## For developers
 

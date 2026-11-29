@@ -42,11 +42,8 @@ class PaisaDb private constructor(context: Context, plain: Boolean) {
 
     private object LegacySchema : SupportSQLiteOpenHelper.Callback(1) {
         override fun onCreate(db: SupportSQLiteDatabase) = Schema.onCreate(db)
-        // Files from 0.1.3 have only sms_raw: add the Phase 2 tables.
-        override fun onOpen(db: SupportSQLiteDatabase) {
-            val has = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='budget_line'").use { it.count > 0 }
-            if (!has) Schema.createPlanTables(db)
-        }
+        // Files from 0.1.3 have only sms_raw: add the newer tables.
+        override fun onOpen(db: SupportSQLiteDatabase) = Schema.createPlanTables(db)
         override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
     }
 
@@ -109,7 +106,7 @@ class PaisaDb private constructor(context: Context, plain: Boolean) {
         }.onFailure { CrashLog.record(context, it) }
     }
 
-    private object Schema : SupportSQLiteOpenHelper.Callback(1) {
+    private object Schema : SupportSQLiteOpenHelper.Callback(2) {
         override fun onCreate(db: SupportSQLiteDatabase) {
             db.execSQL(
                 """
@@ -129,21 +126,26 @@ class PaisaDb private constructor(context: Context, plain: Boolean) {
 
         fun createPlanTables(db: SupportSQLiteDatabase) {
             // What the user set on one ledger row, keyed by its dedupe key.
-            db.execSQL("CREATE TABLE txn_note (dedupe_key TEXT PRIMARY KEY, category TEXT, override TEXT)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS txn_note (dedupe_key TEXT PRIMARY KEY, category TEXT, override TEXT)")
             // "Always use this category for this payee".
-            db.execSQL("CREATE TABLE category_rule (payee TEXT PRIMARY KEY, category TEXT NOT NULL)")
-            db.execSQL(
-                "CREATE TABLE budget_line (category TEXT PRIMARY KEY, monthly_paise INTEGER NOT NULL, " +
-                    "paid_from TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'Expense', position INTEGER NOT NULL DEFAULT 0)",
-            )
-            db.execSQL(
-                "CREATE TABLE yearly_bill (id TEXT PRIMARY KEY, name TEXT NOT NULL, annual_paise INTEGER NOT NULL, " +
-                    "due_month INTEGER, last_paid_on TEXT, last_paid_paise INTEGER)",
-            )
-            db.execSQL("CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS category_rule (payee TEXT PRIMARY KEY, category TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            // Categories from the Google Sheet's Categories tab.
+            db.execSQL("CREATE TABLE IF NOT EXISTS category (name TEXT PRIMARY KEY, paid_from TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL DEFAULT 0)")
+            // The category last sent to the Sheet for each row, to spot edits made in the Sheet.
+            db.execSQL("CREATE TABLE IF NOT EXISTS sync_state (dedupe_key TEXT PRIMARY KEY, category TEXT NOT NULL)")
         }
 
-        override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            createPlanTables(db)
+            // 0.1.9 kept budget lines on the phone; their names and banks become categories.
+            val hadLines = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='budget_line'").use { it.count > 0 }
+            if (hadLines) {
+                db.execSQL("INSERT OR IGNORE INTO category (name, paid_from, position) SELECT category, paid_from, position FROM budget_line")
+                db.execSQL("DROP TABLE budget_line")
+                db.execSQL("DROP TABLE IF EXISTS yearly_bill")
+            }
+        }
     }
 
     companion object {

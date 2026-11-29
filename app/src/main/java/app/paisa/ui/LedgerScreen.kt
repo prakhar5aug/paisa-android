@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,15 +21,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,7 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.paisa.CrashLog
 import app.paisa.parser.Direction
-import app.paisa.budget.Categories
+import app.paisa.data.SheetSyncClient
 import app.paisa.budget.RowKind
 import app.paisa.sms.CatchUpWorker
 import app.paisa.sms.InboxScanner
@@ -71,8 +77,10 @@ fun LedgerScreen() {
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var showReview by remember { mutableStateOf(false) }
-    var onlyUncategorised by remember { mutableStateOf(false) }
+    var range by remember { mutableStateOf<DateRange>(DateRange.ThisMonth) }
+    var catFilter by remember { mutableStateOf<CategoryFilter>(CategoryFilter.Any) }
     var editing by remember { mutableStateOf<LedgerRow?>(null) }
+    var syncing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     fun scanInbox() {
@@ -85,6 +93,27 @@ fun LedgerScreen() {
             }
             result.onSuccess { message = "Found $it new SMS in your inbox"; error = null }
                 .onFailure { CrashLog.record(context, it); error = "Scan failed: ${it.javaClass.simpleName}: ${it.message}" }
+            refresh++
+        }
+    }
+
+    fun sync() {
+        if (syncing) return
+        syncing = true
+        message = "Syncing with your Google Sheet…"
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { SheetSyncClient.run(context) } }
+            result.onSuccess {
+                message = "Synced: ${it.added} added, ${it.updated} updated" +
+                    (if (it.removed > 0) ", ${it.removed} removed" else "") +
+                    (if (it.fromSheet > 0) ", ${it.fromSheet} categories taken from the sheet" else "") + "."
+                error = null
+            }.onFailure {
+                if (it !is SheetSyncClient.SyncError) CrashLog.record(context, it)
+                message = null
+                error = if (it is SheetSyncClient.SyncError) it.message else "Sync failed: ${it.javaClass.simpleName}: ${it.message}"
+            }
+            syncing = false
             refresh++
         }
     }
@@ -128,9 +157,13 @@ fun LedgerScreen() {
     }
     val snap = snapshot
 
+    val today = LocalDate.now()
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Text("Ledger", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp))
-        if (snap != null) MonthSummary(snap.rows)
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Ledger", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = { scanInbox() }) { Text("Scan") }
+            Button(onClick = { sync() }, enabled = !syncing, modifier = Modifier.padding(start = 8.dp)) { Text(if (syncing) "Syncing…" else "Sync") }
+        }
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
         error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp)) }
         Row(
@@ -138,16 +171,17 @@ fun LedgerScreen() {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedButton(onClick = { scanInbox() }) { Text("Scan") }
-            val needs = snap?.rows?.count { it.c.kind == RowKind.SPEND && it.c.category == null } ?: 0
+            RangePicker(range, today) { range = it; showReview = false }
+            CategoryPicker(catFilter, snap?.categoryNames.orEmpty()) { catFilter = it; showReview = false }
+            val needs = snap?.rows?.count { CategoryFilter.Needs.matches(it) } ?: 0
             FilterChip(
-                selected = onlyUncategorised,
-                onClick = { onlyUncategorised = !onlyUncategorised; showReview = false },
+                selected = catFilter == CategoryFilter.Needs,
+                onClick = { catFilter = if (catFilter == CategoryFilter.Needs) CategoryFilter.Any else CategoryFilter.Needs; showReview = false },
                 label = { Text("Needs category ($needs)") },
             )
             FilterChip(
                 selected = showReview,
-                onClick = { showReview = !showReview; onlyUncategorised = false },
+                onClick = { showReview = !showReview },
                 label = { Text("Couldn't read (${snap?.unrecognised?.size ?: 0})") },
             )
         }
@@ -162,15 +196,17 @@ fun LedgerScreen() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            Text(
-                "${snap.rows.size} transactions · ${snap.duplicateCount} duplicate SMS merged · ${snap.ignoredCount} non-transaction SMS skipped",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            val shown = if (onlyUncategorised) snap.rows.filter { it.c.kind == RowKind.SPEND && it.c.category == null } else snap.rows
-            CompositionLocalProvider(LocalBills provides snap.bills) {
-                TxnList(shown) { editing = it }
+            val shown = snap.rows.filtered(range, catFilter, today)
+            Summary(shown)
+            if (shown.isEmpty()) {
+                Text(
+                    "Nothing for ${range.label(today).lowercase()} with this filter.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
             }
+            TxnList(shown) { editing = it }
         }
     }
     val e = editing
@@ -179,26 +215,70 @@ fun LedgerScreen() {
     }
 }
 
-internal val LocalBills = staticCompositionLocalOf<List<app.paisa.budget.YearlyBill>> { emptyList() }
-
+/** Totals for the rows shown. */
 @Composable
-private fun MonthSummary(rows: List<LedgerRow>) {
-    val today = LocalDate.now()
-    val mine = rows.filter { it.txn.date.year == today.year && it.txn.date.monthValue == today.monthValue }
-    val spent = mine.filter { it.c.kind == RowKind.SPEND }.sumOf { it.c.budgetPaise }
-    val moved = mine.filter { it.c.kind == RowKind.TRANSFER && it.txn.direction == Direction.DEBIT }.sumOf { it.txn.amountPaise }
-    val inn = mine.filter { it.c.kind == RowKind.MONEY_IN }.sumOf { it.txn.amountPaise }
+private fun Summary(rows: List<LedgerRow>) {
+    val spent = rows.filter { it.c.kind == RowKind.SPEND }.sumOf { it.c.budgetPaise }
+    val moved = rows.filter { it.c.kind == RowKind.TRANSFER && it.txn.direction == Direction.DEBIT }.sumOf { it.txn.amountPaise }
+    val inn = rows.filter { it.c.kind == RowKind.MONEY_IN }.sumOf { it.txn.amountPaise }
+    Text("${rupees(spent)} spent", style = MaterialTheme.typography.titleMedium)
     Text(
-        "${today.format(DateTimeFormatter.ofPattern("MMMM", IN))}: ${rupees(spent)} spent",
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.padding(top = 4.dp),
-    )
-    Text(
-        "${rupees(moved)} moved between your own accounts and card bills, left out · ${rupees(inn)} came in",
+        "${rows.size} rows · ${rupees(moved)} moved between your accounts and card bills (not spending) · ${rupees(inn)} came in",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RangePicker(range: DateRange, today: LocalDate, onPick: (DateRange) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var custom by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(selected = true, onClick = { open = true }, label = { Text(range.label(today) + " ▾") })
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DateRange.presets.forEach { r ->
+                DropdownMenuItem(text = { Text(r.label(today)) }, onClick = { open = false; onPick(r) })
+            }
+            DropdownMenuItem(text = { Text("Pick dates…") }, onClick = { open = false; custom = true })
+        }
+    }
+    if (custom) {
+        val state = rememberDateRangePickerState()
+        DatePickerDialog(
+            onDismissRequest = { custom = false },
+            confirmButton = {
+                TextButton(
+                    enabled = state.selectedStartDateMillis != null,
+                    onClick = {
+                        val utc = java.time.ZoneOffset.UTC
+                        val from = java.time.Instant.ofEpochMilli(state.selectedStartDateMillis!!).atZone(utc).toLocalDate()
+                        val to = state.selectedEndDateMillis?.let { java.time.Instant.ofEpochMilli(it).atZone(utc).toLocalDate() } ?: from
+                        custom = false
+                        onPick(DateRange.Custom(from, to))
+                    },
+                ) { Text("Show") }
+            },
+            dismissButton = { TextButton(onClick = { custom = false }) { Text("Cancel") } },
+        ) {
+            DateRangePicker(state = state, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun CategoryPicker(filter: CategoryFilter, names: List<String>, onPick: (CategoryFilter) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(selected = filter != CategoryFilter.Any, onClick = { open = true }, label = { Text(filter.label + " ▾") })
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            (CategoryFilter.fixed + names.map { CategoryFilter.Named(it) }).forEach { f ->
+                DropdownMenuItem(text = { Text(f.label) }, onClick = { open = false; onPick(f) })
+            }
+        }
+    }
+}
+
 
 @Composable
 private fun TxnList(rows: List<LedgerRow>, onTap: (LedgerRow) -> Unit) {
@@ -223,18 +303,12 @@ private fun TxnList(rows: List<LedgerRow>, onTap: (LedgerRow) -> Unit) {
 }
 
 /** What a row counts as, in a few words. */
-internal fun rowTag(row: LedgerRow, bills: List<app.paisa.budget.YearlyBill>): String = when (row.c.kind) {
+internal fun rowTag(row: LedgerRow): String = when (row.c.kind) {
     RowKind.TRANSFER -> "Transfer" + (row.c.reason?.let { " · $it" } ?: "")
     RowKind.MONEY_IN -> "Money in"
     RowKind.IGNORED -> "Left out"
     RowKind.SPEND -> {
-        val cat = row.c.category
-        val bill = Categories.billId(cat)?.let { id -> bills.firstOrNull { it.id == id } }
-        when {
-            bill != null -> "Yearly: ${bill.name}"
-            cat == null -> "Needs a category"
-            else -> cat
-        } + if (row.c.reason == "Refund") " · refund" else ""
+        (row.c.category ?: "Needs a category") + if (row.c.reason == "Refund") " · refund" else ""
     }
 }
 
@@ -258,7 +332,7 @@ private fun TxnRow(row: LedgerRow, onTap: (LedgerRow) -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            val tag = rowTag(row, LocalBills.current)
+            val tag = rowTag(row)
             Text(
                 tag,
                 style = MaterialTheme.typography.labelMedium,

@@ -14,12 +14,11 @@ import app.paisa.parser.SmsTxn
  */
 object Categories {
 
-    /** Category id prefix for a yearly bill: `bill:<id>`. Such rows fill that bill's fund, not a monthly line. */
-    const val BILL_PREFIX = "bill:"
-    const val UNCATEGORISED = "Uncategorised"
+    /** The Sheet's category for moves between own accounts and card bill payments (the dashboard skips it). */
+    const val TRANSFER = "Transfer"
 
-    fun billCategory(billId: String) = "$BILL_PREFIX$billId"
-    fun billId(category: String?): String? = category?.takeIf { it.startsWith(BILL_PREFIX) }?.removePrefix(BILL_PREFIX)
+    /** Built-in category names, offered until the Sheet's Categories tab is synced. */
+    val builtInNames: List<String> get() = Intent.entries.map { it.fallbackName }
 
     /** Built-in intents: the name used when no budget line matches, and how a line name is recognised. */
     internal enum class Intent(val fallbackName: String, val lineName: Regex) {
@@ -112,14 +111,14 @@ object Categories {
             ?: intent.fallbackName
 
     /**
-     * Account jobs: a bank account that pays for exactly one budget line (its "Paid from") gets that
-     * line for debits no keyword matched, e.g. SBM pays Luxury/Travel, HDFC pays the home loan.
+     * Account jobs: a bank account that pays for exactly one category (its "Paid from") gets that
+     * category for debits no keyword matched, e.g. SBM pays Luxury/Travel, HDFC pays the home loan.
      */
-    fun accountDefaults(lines: List<BudgetLine>): Map<String, String> =
-        lines.filter { it.paidFrom.isNotBlank() }
+    fun accountDefaults(categories: List<CategoryDef>): Map<String, String> =
+        categories.filter { it.paidFrom.isNotBlank() }
             .groupBy { it.paidFrom.trim().uppercase() }
             .filterValues { it.size == 1 }
-            .mapValues { it.value.single().category }
+            .mapValues { it.value.single().name }
 
     fun accountDefault(t: SmsTxn, defaults: Map<String, String>): String? {
         if (t.instrument != Instrument.ACCOUNT || t.direction != Direction.DEBIT) return null

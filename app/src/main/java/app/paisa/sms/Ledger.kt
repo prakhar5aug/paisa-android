@@ -1,23 +1,17 @@
 package app.paisa.sms
 
 import android.content.Context
-import app.paisa.budget.BudgetLine
-import app.paisa.budget.BudgetMath
-import app.paisa.budget.BudgetMonth
-import app.paisa.budget.BillFund
+import app.paisa.budget.Categories
+import app.paisa.budget.CategoryDef
 import app.paisa.budget.Classified
 import app.paisa.budget.Classifier
 import app.paisa.budget.Entry
-import app.paisa.budget.RowKind
-import app.paisa.budget.Spend
-import app.paisa.budget.YearlyBill
+import app.paisa.budget.RowNote
 import app.paisa.data.PlanStore
 import app.paisa.parser.ParseResult
 import app.paisa.parser.SmsParser
 import app.paisa.parser.SmsTxn
 import java.time.Instant
-import java.time.LocalDate
-import java.time.YearMonth
 import java.time.ZoneId
 
 /** A parsed transaction plus the SMS it came from and how it counts. */
@@ -30,25 +24,16 @@ data class LedgerSnapshot(
     val unrecognised: List<RawSms>,
     val ignoredCount: Int,
     val duplicateCount: Int,
-    val lines: List<BudgetLine>,
-    /** Yearly bills with payments found in the ledger applied. */
-    val bills: List<YearlyBill>,
-    val carryFrom: YearMonth,
-    val sensitivity: Double,
+    /** Categories from the Sheet's Categories tab (empty until the first sync). */
+    val categories: List<CategoryDef>,
     /** What the user set on rows by hand, by dedupe key. */
-    val notes: Map<String, app.paisa.budget.RowNote> = emptyMap(),
+    val notes: Map<String, RowNote> = emptyMap(),
     val rules: Map<String, String> = emptyMap(),
 ) {
-    val spends: List<Spend> get() = rows.filter { it.c.kind == RowKind.SPEND }.map { Spend(it.txn.date, it.c.category, it.c.budgetPaise) }
-
-    fun budget(month: YearMonth, today: LocalDate = LocalDate.now()): BudgetMonth =
-        BudgetMath.month(month, lines, bills, spends, carryFrom, sensitivity, today)
-
-    fun funds(today: LocalDate = LocalDate.now()): List<BillFund> = BudgetMath.funds(bills, today)
-
-    /** Months that have any row, newest first, always including this month. */
-    fun months(today: LocalDate = LocalDate.now()): List<YearMonth> =
-        (rows.map { YearMonth.from(it.txn.date) } + YearMonth.from(today)).distinct().sortedDescending()
+    /** Names to offer when picking a category: the Sheet's, else the built-in ones, plus any already in use. */
+    val categoryNames: List<String>
+        get() = (categories.map { it.name }.ifEmpty { Categories.builtInNames } +
+            rows.mapNotNull { it.c.category } + rules.values).distinctBy { it.lowercase() }
 }
 
 /**
@@ -84,22 +69,18 @@ object Ledger {
         val byId = all.associateBy { it.rawId }
         store.setParsed(status.filter { (id, v) -> byId[id]?.parsed != v })
 
-        val lines = plan.lines()
+        val categories = plan.categories()
         val notes = plan.notes()
         val rules = plan.rules()
-        val classified = Classifier.classify(parsed.map { Entry(it.third, it.first) }, notes, rules, lines)
+        val classified = Classifier.classify(parsed.map { Entry(it.third, it.first) }, notes, rules, categories)
             .associateBy { it.entry.key }
         val rows = parsed.map { (t, sms, key) -> LedgerRow(t, sms.rawId, sms.receivedAt, classified.getValue(key)) }
-        val spends = rows.filter { it.c.kind == RowKind.SPEND }.map { Spend(it.txn.date, it.c.category, it.c.budgetPaise) }
         return LedgerSnapshot(
             rows = rows.sortedWith(compareByDescending<LedgerRow> { it.txn.date }.thenByDescending { it.receivedAt }),
             unrecognised = unrecognised.sortedByDescending { it.receivedAt },
             ignoredCount = ignored,
             duplicateCount = duplicates,
-            lines = lines,
-            bills = BudgetMath.withLedgerPayments(plan.bills(), spends),
-            carryFrom = plan.carryFrom(),
-            sensitivity = plan.sensitivity(),
+            categories = categories,
             notes = notes,
             rules = rules,
         )

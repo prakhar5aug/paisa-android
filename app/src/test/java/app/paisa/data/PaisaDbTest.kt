@@ -5,11 +5,9 @@ import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import app.paisa.budget.BudgetLine
-import app.paisa.budget.LineKind
+import app.paisa.budget.CategoryDef
 import app.paisa.budget.RowNote
 import app.paisa.budget.RowOverride
-import app.paisa.budget.YearlyBill
 import app.paisa.sms.SmsStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,7 +15,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
-import java.time.LocalDate
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35])
@@ -46,24 +43,34 @@ class PaisaDbTest {
         assertFalse(old.exists())
     }
 
-    @Test fun planRoundTripsAndRenameMovesNotesAndRules() {
+    @Test fun categoriesNotesRulesAndSyncStateRoundTrip() {
         val p = PlanStore.get(ctx)
-        p.saveLine(BudgetLine("Food", 5_000_00, "Equitas"))
-        p.saveLine(BudgetLine("MF", 55_000_00, "SBI", LineKind.INVESTMENT))
+        p.setCategories(listOf(CategoryDef("Food", "Equitas"), CategoryDef("MF", "SBI")))
+        assertEquals(listOf(CategoryDef("Food", "Equitas"), CategoryDef("MF", "SBI")), p.categories())
+        p.setCategories(emptyList())
+        assertEquals(2, p.categories().size)
         p.setNote("k1", RowNote("Food", RowOverride.SPEND))
         p.setRule("SWIGGY", "Food")
-        p.saveLine(BudgetLine("Eating out", 6_000_00, "Equitas"), oldName = "Food")
-        assertEquals(listOf("Eating out", "MF"), p.lines().map { it.category })
-        assertEquals(LineKind.INVESTMENT, p.lines()[1].kind)
-        assertEquals(RowNote("Eating out", RowOverride.SPEND), p.notes()["k1"])
-        assertEquals("Eating out", p.rules()["SWIGGY"])
-        p.setNote("k1", RowNote())
-        assertEquals(null, p.notes()["k1"])
+        assertEquals(RowNote("Food", RowOverride.SPEND), p.notes()["k1"])
+        assertEquals("Food", p.rules()["SWIGGY"])
+        p.applySync(mapOf("k2" to RowNote(null, RowOverride.TRANSFER)), mapOf("k1" to "Food", "k3" to "MF"), listOf("k3"))
+        assertEquals(mapOf("k1" to "Food"), p.synced())
+        assertEquals(RowNote(null, RowOverride.TRANSFER), p.notes()["k2"])
+        assertEquals(p.syncKey(), p.syncKey())
+    }
 
-        val bill = YearlyBill(p.newBillId(), "Car insurance", 20_000_00, 8, LocalDate.of(2026, 8, 15), 20_000_00)
-        p.saveBill(bill)
-        assertEquals(listOf(bill), p.bills())
-        p.deleteBill(bill.id)
-        assertEquals(emptyList<YearlyBill>(), p.bills())
+    @Test fun budgetLinesFromVersion019BecomeCategories() {
+        val f = ctx.getDatabasePath(PaisaDb.NAME).apply { parentFile?.mkdirs() }
+        SQLiteDatabase.openOrCreateDatabase(f, null).use { db ->
+            db.execSQL("CREATE TABLE sms_raw (raw_id TEXT PRIMARY KEY, sms_id INTEGER, sender TEXT NOT NULL, body TEXT NOT NULL, received_at INTEGER NOT NULL, parsed TEXT NOT NULL DEFAULT 'needs_review', UNIQUE(sender, body, received_at))")
+            db.execSQL("CREATE TABLE txn_note (dedupe_key TEXT PRIMARY KEY, category TEXT, override TEXT)")
+            db.execSQL("CREATE TABLE category_rule (payee TEXT PRIMARY KEY, category TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE budget_line (category TEXT PRIMARY KEY, monthly_paise INTEGER NOT NULL, paid_from TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'Expense', position INTEGER NOT NULL DEFAULT 0)")
+            db.execSQL("CREATE TABLE yearly_bill (id TEXT PRIMARY KEY, name TEXT NOT NULL, annual_paise INTEGER NOT NULL, due_month INTEGER, last_paid_on TEXT, last_paid_paise INTEGER)")
+            db.execSQL("CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            db.execSQL("INSERT INTO budget_line VALUES ('Luxury/Travel', 2500000, 'SBM', 'Expense', 1)")
+            db.version = 1
+        }
+        assertEquals(listOf(CategoryDef("Luxury/Travel", "SBM")), PlanStore.get(ctx).categories())
     }
 }

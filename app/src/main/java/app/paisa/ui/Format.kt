@@ -11,7 +11,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.paisa.CrashLog
-import app.paisa.parser.Instrument
 import app.paisa.parser.SmsTxn
 import app.paisa.sms.Ledger
 import app.paisa.sms.LedgerSnapshot
@@ -35,16 +34,7 @@ internal fun rupeesRound(paise: Long): String = rupees(Math.round(paise / 100.0)
 
 internal fun monthLabel(m: YearMonth): String = m.format(DateTimeFormatter.ofPattern("MMMM yyyy", IN))
 
-internal fun accountLabel(t: SmsTxn): String {
-    val kind = when (t.instrument) {
-        Instrument.ACCOUNT -> "account"
-        Instrument.CREDIT_CARD -> "card"
-        Instrument.PREPAID_CARD -> "prepaid card"
-        Instrument.FASTAG -> "FASTag"
-        Instrument.DEPOSIT -> "FD"
-    }
-    return "${app.paisa.budget.Banks.display(t.bank)} $kind" + (t.last4?.let { " ··$it" } ?: "")
-}
+internal fun accountLabel(t: SmsTxn): String = app.paisa.budget.Banks.account(t)
 
 /** Typed rupees ("12,500" or "12500.50") to paise, or null. */
 internal fun parseRupees(s: String): Long? =

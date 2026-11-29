@@ -24,7 +24,7 @@ enum class RowKind {
 data class Classified(
     val entry: Entry,
     val kind: RowKind,
-    /** Budget line name, `bill:<id>`, or null when not yet categorised. Only set for SPEND rows. */
+    /** Category name, or null when not yet categorised. Only set for SPEND rows. */
     val category: String?,
     /** Shared by the two sides of a matched transfer; same as the Sheet's transfer_pair_id. */
     val pairId: String?,
@@ -43,7 +43,7 @@ data class Classified(
 
 /**
  * Classifies ledger rows: pairs own-account transfers, marks card bill payments, and picks categories.
- * Pure function of the rows, the user's notes and rules, and the budget lines, so it re-runs on every
+ * Pure function of the rows, the user's notes and rules, and the categories, so it re-runs on every
  * ledger build and the result never drifts from the SMS.
  */
 object Classifier {
@@ -62,11 +62,11 @@ object Classifier {
         entries: List<Entry>,
         notes: Map<String, RowNote>,
         rules: Map<String, String>,
-        lines: List<BudgetLine>,
+        categories: List<CategoryDef>,
     ): List<Classified> {
         val pairs = matchTransfers(entries, notes)
-        val lineNames = lines.map { it.category }
-        val defaults = Categories.accountDefaults(lines)
+        val lineNames = categories.map { it.name }
+        val defaults = Categories.accountDefaults(categories)
         return entries.map { e ->
             val t = e.txn
             val note = notes[e.key]

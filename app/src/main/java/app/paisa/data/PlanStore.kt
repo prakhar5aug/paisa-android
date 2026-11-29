@@ -3,16 +3,12 @@ package app.paisa.data
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import app.paisa.budget.BudgetLine
-import app.paisa.budget.LineKind
+import app.paisa.budget.CategoryDef
 import app.paisa.budget.RowNote
 import app.paisa.budget.RowOverride
-import app.paisa.budget.YearlyBill
-import java.time.LocalDate
-import java.time.YearMonth
 import java.util.UUID
 
-/** The user's own plan and choices: row notes, payee rules, budget lines, yearly bills, settings. */
+/** The user's own choices: row notes, payee rules, categories from the Sheet, sync state, settings. */
 class PlanStore private constructor(private val paisa: PaisaDb) {
 
     private val db get() = paisa.db
@@ -55,80 +51,51 @@ class PlanStore private constructor(private val paisa: PaisaDb) {
         })
     }
 
-    // ---------- budget lines ----------
+    // ---------- categories (from the Sheet) ----------
 
-    fun lines(): List<BudgetLine> =
-        db.query("SELECT category, monthly_paise, paid_from, kind FROM budget_line ORDER BY position, rowid").use { c ->
-            buildList {
-                while (c.moveToNext()) add(BudgetLine(c.getString(0), c.getLong(1), c.getString(2), LineKind.parse(c.getString(3))))
-            }
+    fun categories(): List<CategoryDef> =
+        db.query("SELECT name, paid_from FROM category ORDER BY position, rowid").use { c ->
+            buildList { while (c.moveToNext()) add(CategoryDef(c.getString(0), c.getString(1))) }
         }
 
-    /** Adds or replaces a line. [oldName] renames an existing line and moves its row notes and rules too. */
-    fun saveLine(line: BudgetLine, oldName: String? = null) {
+    /** Replaces the list with what the Sheet holds now. An empty list from the Sheet keeps the old one. */
+    fun setCategories(list: List<CategoryDef>) {
+        if (list.isEmpty()) return
         db.beginTransaction()
         try {
-            val position = db.query("SELECT COALESCE(MAX(position), 0) + 1 FROM budget_line").use { it.moveToFirst(); it.getInt(0) }
-            val keep = (oldName ?: line.category).let { n ->
-                db.query("SELECT position FROM budget_line WHERE category = ?", arrayOf(n)).use { if (it.moveToFirst()) it.getInt(0) else null }
+            db.delete("category", null, null)
+            list.distinctBy { it.name.lowercase() }.forEachIndexed { i, c ->
+                db.insert("category", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
+                    put("name", c.name.trim()); put("paid_from", c.paidFrom.trim()); put("position", i)
+                })
             }
-            if (oldName != null && oldName != line.category) {
-                db.delete("budget_line", "category = ?", arrayOf(oldName))
-                db.update("txn_note", SQLiteDatabase.CONFLICT_NONE, ContentValues().apply { put("category", line.category) }, "category = ?", arrayOf(oldName))
-                db.update("category_rule", SQLiteDatabase.CONFLICT_NONE, ContentValues().apply { put("category", line.category) }, "category = ?", arrayOf(oldName))
-            }
-            db.insert("budget_line", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
-                put("category", line.category.trim())
-                put("monthly_paise", line.monthlyPaise)
-                put("paid_from", line.paidFrom.trim())
-                put("kind", line.kind.label)
-                put("position", keep ?: position)
-            })
-            if (setting(CARRY_FROM) == null) setSetting(CARRY_FROM, YearMonth.now().toString())
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
     }
 
-    fun deleteLine(category: String) {
-        db.delete("budget_line", "category = ?", arrayOf(category))
+    // ---------- sync state ----------
+
+    /** Category last sent to the Sheet, by dedupe key. */
+    fun synced(): Map<String, String> = db.query("SELECT dedupe_key, category FROM sync_state").use { c ->
+        buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) }
     }
 
-    // ---------- yearly bills ----------
-
-    fun bills(): List<YearlyBill> =
-        db.query("SELECT id, name, annual_paise, due_month, last_paid_on, last_paid_paise FROM yearly_bill ORDER BY due_month, name").use { c ->
-            buildList {
-                while (c.moveToNext()) add(
-                    YearlyBill(
-                        id = c.getString(0),
-                        name = c.getString(1),
-                        annualPaise = c.getLong(2),
-                        dueMonth = if (c.isNull(3)) null else c.getInt(3),
-                        lastPaidOn = if (c.isNull(4)) null else runCatching { LocalDate.parse(c.getString(4)) }.getOrNull(),
-                        lastPaidPaise = if (c.isNull(5)) null else c.getLong(5),
-                    ),
-                )
+    /** Saves notes from the Sheet and the new sync state in one go. */
+    fun applySync(notes: Map<String, RowNote>, sent: Map<String, String>, removed: List<String>) {
+        db.beginTransaction()
+        try {
+            notes.forEach { (k, n) -> setNote(k, n) }
+            sent.forEach { (k, v) ->
+                db.insert("sync_state", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply { put("dedupe_key", k); put("category", v) })
             }
+            removed.forEach { db.delete("sync_state", "dedupe_key = ?", arrayOf(it)) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
-
-    fun saveBill(bill: YearlyBill) {
-        db.insert("yearly_bill", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
-            put("id", bill.id)
-            put("name", bill.name.trim())
-            put("annual_paise", bill.annualPaise)
-            put("due_month", bill.dueMonth)
-            put("last_paid_on", bill.lastPaidOn?.toString())
-            put("last_paid_paise", bill.lastPaidPaise)
-        })
     }
-
-    fun deleteBill(id: String) {
-        db.delete("yearly_bill", "id = ?", arrayOf(id))
-    }
-
-    fun newBillId(): String = UUID.randomUUID().toString().take(8)
 
     // ---------- settings ----------
 
@@ -139,15 +106,13 @@ class PlanStore private constructor(private val paisa: PaisaDb) {
         db.insert("setting", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply { put("key", key); put("value", value) })
     }
 
-    /** Month from which unspent budget carries forward; set when the first budget line is saved. */
-    fun carryFrom(): YearMonth = setting(CARRY_FROM)?.let { runCatching { YearMonth.parse(it) }.getOrNull() } ?: YearMonth.now()
-
-    /** Signal sensitivity: 1.6 relaxed, 1 normal, 0.6 strict (same as the web dashboard). */
-    fun sensitivity(): Double = setting(SENSITIVITY)?.toDoubleOrNull() ?: 1.0
+    /** Secret shared with the Sheet's sync script; made once per install. */
+    fun syncKey(): String = setting(SYNC_KEY) ?: UUID.randomUUID().toString().replace("-", "").also { setSetting(SYNC_KEY, it) }
 
     companion object {
-        const val CARRY_FROM = "carry_from"
-        const val SENSITIVITY = "sensitivity"
+        const val SYNC_URL = "sync_url"
+        const val SYNC_KEY = "sync_key"
+        const val LAST_SYNC = "last_sync"
 
         fun get(context: Context): PlanStore = PlanStore(PaisaDb.get(context))
     }

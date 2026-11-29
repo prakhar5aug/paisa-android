@@ -1,0 +1,82 @@
+package app.paisa.data
+
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.paisa.budget.CategoryDef
+import app.paisa.budget.RowOverride
+import app.paisa.sms.Ledger
+import app.paisa.sms.SmsStore
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35])
+class SheetSyncClientTest {
+
+    private val ctx get() = ApplicationProvider.getApplicationContext<Application>()
+    private val url = "https://script.google.com/macros/s/x/exec"
+
+    @Before fun fresh() = PaisaDb.resetForTests()
+
+    @Test fun sendsRowsAndTakesBackSheetEdits() {
+        val store = SmsStore.get(ctx)
+        store.insert("AD-HDFCBK-S", "Spent Rs.378 On HDFC Bank Card 4321 At Swiggy On 2026-10-04:20:57:43.Not You?", 1L)
+        store.insert("CP-EQUTAS-S", "INR 4,491.00 debited from Equitas-4444 via UPI -Ref:600000000021 to CRED Club on 13-10-26.Bal INR 7,031.19.Not U?SMS BLOCK UPI to 7045030000", 2L)
+        PlanStore.get(ctx).setSetting(PlanStore.SYNC_URL, url)
+        val key = PlanStore.get(ctx).syncKey()
+        val swiggyKey = Ledger.build(ctx).rows.first { it.txn.counterparty == "Swiggy" }.key
+
+        var sent: JSONObject? = null
+        val r = SheetSyncClient.run(ctx) { u, body ->
+            assertEquals(url, u)
+            sent = JSONObject(body)
+            """{"ok":true,"added":2,"updated":0,"removed":0,"changed":{"$swiggyKey":"Groceries"},
+               "categories":[{"name":"Groceries","paidFrom":"Equitas"},{"name":"Food","paidFrom":""}]}"""
+        }
+        val req = sent!!
+        assertEquals(key, req.getString("key"))
+        val rows = req.getJSONArray("rows")
+        assertEquals(2, rows.length())
+        val byDesc = (0 until rows.length()).map { rows.getJSONObject(it) }.associateBy { it.getString("description") }
+        assertEquals("Food", byDesc.getValue("Swiggy").getString("category"))
+        assertEquals(378.0, byDesc.getValue("Swiggy").getDouble("amount"), 0.0)
+        assertEquals("Transfer", byDesc.getValue("CRED Club").getString("category"))
+        assertTrue(byDesc.getValue("Swiggy").isNull("prev"))
+
+        assertEquals(2, r.added)
+        assertEquals(1, r.fromSheet)
+        val p = PlanStore.get(ctx)
+        assertEquals(listOf(CategoryDef("Groceries", "Equitas"), CategoryDef("Food", "")), p.categories())
+        assertEquals("Groceries", p.synced()[swiggyKey])
+        assertEquals("Groceries", Ledger.build(ctx).rows.first { it.key == swiggyKey }.c.category)
+
+        // Next sync sends what the sheet holds as the previous value.
+        SheetSyncClient.run(ctx) { _, body ->
+            val again = JSONObject(body).getJSONArray("rows")
+            val sw = (0 until again.length()).map { again.getJSONObject(it) }.first { it.getString("k") == swiggyKey }
+            assertEquals("Groceries", sw.getString("prev"))
+            """{"ok":true,"added":0,"updated":0,"removed":0,"changed":{},"categories":[]}"""
+        }
+        assertEquals(2, p.categories().size)
+    }
+
+    @Test fun wrongKeyExplainsWhatToDo() {
+        PlanStore.get(ctx).setSetting(PlanStore.SYNC_URL, url)
+        val e = runCatching { SheetSyncClient.run(ctx) { _, _ -> """{"ok":false,"error":"wrong key"}""" } }.exceptionOrNull()
+        assertTrue(e is SheetSyncClient.SyncError)
+        assertTrue(e!!.message!!.contains("Copy the script again"))
+    }
+
+    @Test fun needsALinkFirst() {
+        val e = runCatching { SheetSyncClient.run(ctx) { _, _ -> "" } }.exceptionOrNull()
+        assertTrue(e is SheetSyncClient.SyncError)
+    }
+
+    @Suppress("unused") private val unused = RowOverride.SPEND
+}

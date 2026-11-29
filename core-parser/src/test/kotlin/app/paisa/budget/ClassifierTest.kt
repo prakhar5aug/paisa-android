@@ -23,12 +23,12 @@ class ClassifierTest {
     }
 
     private val lines = listOf(
-        BudgetLine("MF", 55_000_00, "SBI", LineKind.INVESTMENT),
-        BudgetLine("Loan", 1_08_632_00, "HDFC", LineKind.EMI),
-        BudgetLine("Groceries", 12_500_00, "Equitas"),
-        BudgetLine("Food", 5_000_00, "Equitas"),
-        BudgetLine("Health", 5_000_00, "Equitas"),
-        BudgetLine("Luxury/Travel", 25_000_00, "SBM"),
+        CategoryDef("MF", "SBI"),
+        CategoryDef("Loan", "HDFC"),
+        CategoryDef("Groceries", "Equitas"),
+        CategoryDef("Food", "Equitas"),
+        CategoryDef("Health", "Equitas"),
+        CategoryDef("Luxury/Travel", "SBM"),
     )
 
     private fun run(vararg es: Entry, notes: Map<String, RowNote> = emptyMap(), rules: Map<String, String> = emptyMap()) =

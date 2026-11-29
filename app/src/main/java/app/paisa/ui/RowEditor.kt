@@ -68,9 +68,7 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
         if (credit) add(Counts.MONEY_IN to "Money in (salary, interest, gift)")
         add(Counts.LEAVE_OUT to "Leave out")
     }
-    val categories = snap.lines.map { it.category to it.category } +
-        snap.bills.map { Categories.billCategory(it.id) to "Yearly: ${it.name}" } +
-        (row.c.category?.takeIf { c -> snap.lines.none { it.category == c } && Categories.billId(c) == null }?.let { listOf(it to it) } ?: emptyList())
+    val categories = snap.categoryNames.map { it to it }
 
     fun save() {
         val override = when {
@@ -123,13 +121,6 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
                 }
                 if (counts == Counts.SPEND) {
                     Text("Category", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
-                    if (categories.isEmpty()) {
-                        Text(
-                            "Add budget lines on the Budget tab to pick a category.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         categories.forEach { (id, label) ->
                             FilterChip(selected = category == id, onClick = { category = if (category == id) null else id }, label = { Text(label) })
