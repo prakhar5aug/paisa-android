@@ -7,6 +7,9 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,7 +26,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,13 +39,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.paisa.CrashLog
 import app.paisa.parser.Direction
-import app.paisa.parser.Instrument
-import app.paisa.parser.SmsTxn
+import app.paisa.budget.Categories
+import app.paisa.budget.RowKind
 import app.paisa.sms.CatchUpWorker
 import app.paisa.sms.InboxScanner
 import app.paisa.sms.Ledger
@@ -50,14 +56,10 @@ import app.paisa.sms.RawSms
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Date
-import java.util.Locale
-
-private val IN = Locale.Builder().setLanguage("en").setRegion("IN").build()
 
 /** Ledger tab: transactions read from bank and card SMS, plus the SMS it couldn't read yet. */
 @Composable
@@ -69,6 +71,8 @@ fun LedgerScreen() {
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var showReview by remember { mutableStateOf(false) }
+    var onlyUncategorised by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<LedgerRow?>(null) }
     val scope = rememberCoroutineScope()
 
     fun scanInbox() {
@@ -130,14 +134,20 @@ fun LedgerScreen() {
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
         error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp)) }
         Row(
-            Modifier.padding(vertical = 8.dp),
+            Modifier.padding(vertical = 8.dp).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedButton(onClick = { scanInbox() }) { Text("Scan inbox") }
+            OutlinedButton(onClick = { scanInbox() }) { Text("Scan") }
+            val needs = snap?.rows?.count { it.c.kind == RowKind.SPEND && it.c.category == null } ?: 0
+            FilterChip(
+                selected = onlyUncategorised,
+                onClick = { onlyUncategorised = !onlyUncategorised; showReview = false },
+                label = { Text("Needs category ($needs)") },
+            )
             FilterChip(
                 selected = showReview,
-                onClick = { showReview = !showReview },
+                onClick = { showReview = !showReview; onlyUncategorised = false },
                 label = { Text("Couldn't read (${snap?.unrecognised?.size ?: 0})") },
             )
         }
@@ -157,29 +167,41 @@ fun LedgerScreen() {
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            TxnList(snap.rows)
+            val shown = if (onlyUncategorised) snap.rows.filter { it.c.kind == RowKind.SPEND && it.c.category == null } else snap.rows
+            CompositionLocalProvider(LocalBills provides snap.bills) {
+                TxnList(shown) { editing = it }
+            }
         }
     }
+    val e = editing
+    if (e != null && snap != null) {
+        RowEditor(e, snap, onDismiss = { editing = null }, onSaved = { editing = null; refresh++ })
+    }
 }
+
+internal val LocalBills = staticCompositionLocalOf<List<app.paisa.budget.YearlyBill>> { emptyList() }
 
 @Composable
 private fun MonthSummary(rows: List<LedgerRow>) {
     val today = LocalDate.now()
-    val (out, inn) = Ledger.monthTotals(rows, today.year, today.monthValue)
+    val mine = rows.filter { it.txn.date.year == today.year && it.txn.date.monthValue == today.monthValue }
+    val spent = mine.filter { it.c.kind == RowKind.SPEND }.sumOf { it.c.budgetPaise }
+    val moved = mine.filter { it.c.kind == RowKind.TRANSFER && it.txn.direction == Direction.DEBIT }.sumOf { it.txn.amountPaise }
+    val inn = mine.filter { it.c.kind == RowKind.MONEY_IN }.sumOf { it.txn.amountPaise }
     Text(
-        "${today.format(DateTimeFormatter.ofPattern("MMMM", IN))}: ${rupees(out)} out · ${rupees(inn)} in",
+        "${today.format(DateTimeFormatter.ofPattern("MMMM", IN))}: ${rupees(spent)} spent",
         style = MaterialTheme.typography.titleMedium,
         modifier = Modifier.padding(top = 4.dp),
     )
     Text(
-        "Includes moves between your own accounts until transfer matching arrives. Card bill payments are left out.",
+        "${rupees(moved)} moved between your own accounts and card bills, left out · ${rupees(inn)} came in",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 
 @Composable
-private fun TxnList(rows: List<LedgerRow>) {
+private fun TxnList(rows: List<LedgerRow>, onTap: (LedgerRow) -> Unit) {
     LazyColumn(Modifier.fillMaxWidth()) {
         var lastDate: LocalDate? = null
         rows.forEach { row ->
@@ -195,14 +217,35 @@ private fun TxnList(rows: List<LedgerRow>) {
                 }
                 lastDate = d
             }
-            item(key = row.rawId) { TxnRow(row.txn) }
+            item(key = row.rawId) { TxnRow(row, onTap) }
         }
     }
 }
 
+/** What a row counts as, in a few words. */
+internal fun rowTag(row: LedgerRow, bills: List<app.paisa.budget.YearlyBill>): String = when (row.c.kind) {
+    RowKind.TRANSFER -> "Transfer" + (row.c.reason?.let { " · $it" } ?: "")
+    RowKind.MONEY_IN -> "Money in"
+    RowKind.IGNORED -> "Left out"
+    RowKind.SPEND -> {
+        val cat = row.c.category
+        val bill = Categories.billId(cat)?.let { id -> bills.firstOrNull { it.id == id } }
+        when {
+            bill != null -> "Yearly: ${bill.name}"
+            cat == null -> "Needs a category"
+            else -> cat
+        } + if (row.c.reason == "Refund") " · refund" else ""
+    }
+}
+
 @Composable
-private fun TxnRow(t: SmsTxn) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun TxnRow(row: LedgerRow, onTap: (LedgerRow) -> Unit) {
+    val t = row.txn
+    val dim = row.c.kind == RowKind.TRANSFER || row.c.kind == RowKind.IGNORED
+    Row(
+        Modifier.fillMaxWidth().clickable { onTap(row) }.padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f)) {
             Text(
                 t.counterparty ?: t.channel ?: "Transaction",
@@ -215,13 +258,30 @@ private fun TxnRow(t: SmsTxn) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            val tag = rowTag(row, LocalBills.current)
+            Text(
+                tag,
+                style = MaterialTheme.typography.labelMedium,
+                color = when {
+                    row.c.kind == RowKind.SPEND && row.c.category == null -> MaterialTheme.colorScheme.error
+                    dim -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> MaterialTheme.colorScheme.primary
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         val credit = t.direction == Direction.CREDIT
         Text(
             (if (credit) "+" else "−") + rupees(t.amountPaise),
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.SemiBold,
-            color = if (credit) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+            textDecoration = if (dim) TextDecoration.LineThrough else null,
+            color = when {
+                dim -> MaterialTheme.colorScheme.onSurfaceVariant
+                credit -> MaterialTheme.colorScheme.tertiary
+                else -> MaterialTheme.colorScheme.onSurface
+            },
         )
     }
     HorizontalDivider()
@@ -278,24 +338,6 @@ private fun Disclosure(askedOnce: Boolean, error: String?, onAllow: () -> Unit, 
             OutlinedButton(onClick = onOpenSettings, modifier = Modifier.padding(top = 8.dp)) { Text("Open App info") }
         }
     }
-}
-
-private fun accountLabel(t: SmsTxn): String {
-    val kind = when (t.instrument) {
-        Instrument.ACCOUNT -> "account"
-        Instrument.CREDIT_CARD -> "card"
-        Instrument.PREPAID_CARD -> "prepaid card"
-        Instrument.FASTAG -> "FASTag"
-        Instrument.DEPOSIT -> "FD"
-    }
-    val bank = t.bank.lowercase().replaceFirstChar { it.uppercase() }.let { if (it.length <= 4) it.uppercase() else it }
-    return "$bank $kind" + (t.last4?.let { " ··$it" } ?: "")
-}
-
-private fun rupees(paise: Long): String {
-    val f = NumberFormat.getCurrencyInstance(IN)
-    f.maximumFractionDigits = if (paise % 100 == 0L) 0 else 2
-    return f.format(paise / 100.0)
 }
 
 private fun format(millis: Long): String = SimpleDateFormat("d MMM yyyy, h:mm a", IN).format(Date(millis))

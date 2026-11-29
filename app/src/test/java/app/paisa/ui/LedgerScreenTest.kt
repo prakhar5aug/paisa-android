@@ -9,7 +9,9 @@ import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import app.paisa.sms.SmsStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Before
 import org.junit.Rule
+import app.paisa.data.PaisaDb
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
@@ -20,6 +22,8 @@ import org.robolectric.annotation.Config
 class LedgerScreenTest {
 
     @get:Rule val compose = createComposeRule()
+
+    @Before fun freshDb() = PaisaDb.resetForTests()
 
     @Test fun allowButtonDoesNotCrash() {
         compose.setContent { LedgerScreen() }
@@ -37,8 +41,27 @@ class LedgerScreenTest {
         compose.setContent { LedgerScreen() }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Swiggy").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("HDFC card ··4321 · CARD").assertExists()
+        compose.onNodeWithText("Food").assertExists()
         compose.onNodeWithText("Couldn't read (1)").performClick()
         compose.onNodeWithText("Something new from your bank worth Rs 10 today").assertExists()
+    }
+
+    @Test fun transfersArePairedAndRowsCanBeLeftOut() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(ctx).grantPermissions(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
+        val store = SmsStore.get(ctx)
+        val now = System.currentTimeMillis()
+        store.insert("AD-ICICIT-S", "ICICI Bank Acct XX111 debited with Rs 55,000.00 on 01-Nov-26 &amp; Acct XX7777 credited.IMPS:600000000002. Call 18002662 for dispute or SMS BLOCK 111 to 9215676766", now)
+        store.insert("AD-SBIINB-S", "Dear Customer, INR 55,000.00 credited to your A/c No XX7777 on 01/11/2026 through IMPS with UTR 600000000002 by ASHA VERMA, INFO: TRANSFER-SBI", now + 1)
+        store.insert("CP-EQUTAS-S", "INR 70.00 debited from Equitas-4444 via UPI -Ref:600000000005 to HAPPY Shakes on 30-10-26.Bal INR 11,522.19.Not U?SMS BLOCK UPI to 7045030000", now + 2)
+        compose.setContent { LedgerScreen() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Transfer · Moved to SBI ··7777").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Transfer · Moved from ICICI ··111").assertExists()
+        compose.onNodeWithText("Needs category (1)").performClick()
+        compose.onNodeWithText("HAPPY Shakes").performClick()
+        compose.onNodeWithText("Leave out").performClick()
+        compose.onNodeWithText("Save").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Needs category (0)").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test fun grantedScreenShowsCollector() {
@@ -46,7 +69,7 @@ class LedgerScreenTest {
             .grantPermissions(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
         compose.setContent { LedgerScreen() }
         compose.onNodeWithText("Ledger").assertExists()
-        compose.onNodeWithText("Scan inbox").performClick()
+        compose.onNodeWithText("Scan").performClick()
         compose.waitForIdle()
     }
 }

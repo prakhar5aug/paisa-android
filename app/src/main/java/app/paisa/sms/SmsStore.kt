@@ -3,7 +3,7 @@ package app.paisa.sms
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteOpenHelper
+import app.paisa.data.PaisaDb
 import java.util.UUID
 
 /** One kept SMS. Columns follow the shared `sms_raw` tab layout. */
@@ -17,29 +17,9 @@ data class RawSms(
 )
 
 /**
- * Local store for kept bank and card SMS. Lives in app-private storage, which Android encrypts with
- * the device lock; Android backup is switched off for it. SQLCipher encryption comes with the ledger.
+ * Kept bank and card SMS, in the encrypted app database ([PaisaDb]). Android backup is off for it.
  */
-class SmsStore private constructor(context: Context) :
-    SQLiteOpenHelper(context, "paisa.db", null, 1) {
-
-    override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL(
-            """
-            CREATE TABLE sms_raw (
-                raw_id TEXT PRIMARY KEY,
-                sms_id INTEGER,
-                sender TEXT NOT NULL,
-                body TEXT NOT NULL,
-                received_at INTEGER NOT NULL,
-                parsed TEXT NOT NULL DEFAULT 'needs_review',
-                UNIQUE(sender, body, received_at)
-            )
-            """.trimIndent(),
-        )
-    }
-
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+class SmsStore private constructor(private val paisa: PaisaDb) {
 
     /** Inserts unless the same message is already stored. Returns true when a new row was added. */
     fun insert(sender: String, body: String, receivedAt: Long, smsId: Long? = null): Boolean {
@@ -50,16 +30,17 @@ class SmsStore private constructor(context: Context) :
             put("body", body)
             put("received_at", receivedAt)
         }
-        return writableDatabase.insertWithOnConflict("sms_raw", null, values, SQLiteDatabase.CONFLICT_IGNORE) != -1L
+        return paisa.db.insert("sms_raw", SQLiteDatabase.CONFLICT_IGNORE, values) != -1L
     }
 
     /** Sets the `parsed` column: yes, no (deliberately ignored) or needs_review. */
     fun setParsed(values: Map<String, String>) {
-        val db = writableDatabase
+        if (values.isEmpty()) return
+        val db = paisa.db
         db.beginTransaction()
         try {
             values.forEach { (rawId, parsed) ->
-                db.update("sms_raw", ContentValues().apply { put("parsed", parsed) }, "raw_id = ?", arrayOf(rawId))
+                db.update("sms_raw", SQLiteDatabase.CONFLICT_NONE, ContentValues().apply { put("parsed", parsed) }, "raw_id = ?", arrayOf(rawId))
             }
             db.setTransactionSuccessful()
         } finally {
@@ -67,13 +48,12 @@ class SmsStore private constructor(context: Context) :
         }
     }
 
-    fun count(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM sms_raw", null).use {
+    fun count(): Int = paisa.db.query("SELECT COUNT(*) FROM sms_raw").use {
         it.moveToFirst(); it.getInt(0)
     }
 
-    fun all(): List<RawSms> = readableDatabase.rawQuery(
+    fun all(): List<RawSms> = paisa.db.query(
         "SELECT raw_id, sms_id, sender, body, received_at, parsed FROM sms_raw ORDER BY received_at DESC",
-        null,
     ).use { c ->
         buildList {
             while (c.moveToNext()) {
@@ -92,10 +72,6 @@ class SmsStore private constructor(context: Context) :
     }
 
     companion object {
-        @Volatile private var instance: SmsStore? = null
-        fun get(context: Context): SmsStore =
-            instance ?: synchronized(this) {
-                instance ?: SmsStore(context.applicationContext).also { instance = it }
-            }
+        fun get(context: Context): SmsStore = SmsStore(PaisaDb.get(context))
     }
 }

@@ -27,6 +27,15 @@ card), SBI, Equitas, SBM, AU, Amex, BOBCARD, IndusInd, Canara and Axis formats i
 Ledger tab lists them with this month's money in and out; duplicate SMS are merged by dedupe key, and
 bank SMS in an unknown format go to a "Couldn't read" list that can be shared for a new template.
 
+Phase 2 (budget and transfers): moves between your own accounts are paired (same amount on two of your
+accounts within a few days, matched on reference or account digits when the SMS has them) and left out
+of spending, and so are credit card bill payments, including CRED payments with no card SMS. Spends get a
+category from merchant keywords, from the account's job (the bank that pays only one budget line), or from
+your own choice on the row, optionally "always" for that payee. The Budget tab holds monthly lines with
+carry-forward of unspent budget and the web dashboard's signals, plus yearly bills set aside 1/12 a month
+in their own fund. A plan can be pasted as text. The database is now encrypted with SQLCipher, with the
+key held by the Android Keystore; SMS kept by earlier versions move across on first start.
+
 ## For developers
 
 - `core-parser`: pure Kotlin, SMS filtering, parsing and dedupe keys. Run `./gradlew :core-parser:test`.
