@@ -106,7 +106,7 @@ class PaisaDb private constructor(context: Context, plain: Boolean) {
         }.onFailure { CrashLog.record(context, it) }
     }
 
-    private object Schema : SupportSQLiteOpenHelper.Callback(2) {
+    private object Schema : SupportSQLiteOpenHelper.Callback(3) {
         override fun onCreate(db: SupportSQLiteDatabase) {
             db.execSQL(
                 """
@@ -134,6 +134,10 @@ class PaisaDb private constructor(context: Context, plain: Boolean) {
             db.execSQL("CREATE TABLE IF NOT EXISTS category (name TEXT PRIMARY KEY, paid_from TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL DEFAULT 0)")
             // The category last sent to the Sheet for each row, to spot edits made in the Sheet.
             db.execSQL("CREATE TABLE IF NOT EXISTS sync_state (dedupe_key TEXT PRIMARY KEY, category TEXT NOT NULL)")
+            // Other people's shares of a split spend.
+            db.execSQL("CREATE TABLE IF NOT EXISTS split_share (dedupe_key TEXT NOT NULL, person TEXT NOT NULL, paise INTEGER NOT NULL, PRIMARY KEY (dedupe_key, person))")
+            // A credit linked as someone paying back their share.
+            db.execSQL("CREATE TABLE IF NOT EXISTS settlement (credit_key TEXT PRIMARY KEY, debit_key TEXT NOT NULL, person TEXT NOT NULL)")
         }
 
         override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {

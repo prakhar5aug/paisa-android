@@ -73,13 +73,21 @@ sealed interface CategoryFilter {
         override val label = "Left out"
         override fun matches(r: LedgerRow) = r.c.kind == RowKind.IGNORED
     }
+    data object Split : CategoryFilter {
+        override val label = "Split with others"
+        override fun matches(r: LedgerRow) = r.c.kind == RowKind.SPEND && r.c.sharePaise != null
+    }
+    data object PaidBack : CategoryFilter {
+        override val label = "Paid back"
+        override fun matches(r: LedgerRow) = r.c.kind == RowKind.SETTLEMENT
+    }
     data class Named(val name: String) : CategoryFilter {
         override val label get() = name
         override fun matches(r: LedgerRow) = r.c.kind == RowKind.SPEND && r.c.category.equals(name, ignoreCase = true)
     }
 
     companion object {
-        val fixed: List<CategoryFilter> = listOf(Any, Needs, Spends, Transfers, MoneyIn, LeftOut)
+        val fixed: List<CategoryFilter> = listOf(Any, Needs, Spends, Split, Transfers, MoneyIn, PaidBack, LeftOut)
     }
 }
 

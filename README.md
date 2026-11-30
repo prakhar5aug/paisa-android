@@ -39,6 +39,13 @@ categories to the Spends tab of your own Google Sheet through a small Apps Scrip
 Categories tab. The database is encrypted with SQLCipher, with the key held by the Android Keystore; SMS
 kept by earlier versions move across on first start.
 
+Splits and refunds: a spend can be split with other people, equally or by each person's own amount, and
+only your share counts in its category (and goes to the Sheet). An "Owed to you" list shows who still owes
+what; credits from someone whose name matches, or of the exact amount owed, are suggested and linked with
+one tap, and linked repayments are neither spending nor money in. Refunds (card credits, and credits into a
+bank account from merchants or payment gateways such as Amazon or Razorpay) take the category of the
+purchase they reverse and are sent to the Sheet as a minus amount.
+
 ## For developers
 
 - `core-parser`: pure Kotlin, SMS filtering, parsing and dedupe keys. Run `./gradlew :core-parser:test`.

@@ -6,7 +6,12 @@ import app.paisa.budget.CategoryDef
 import app.paisa.budget.Classified
 import app.paisa.budget.Classifier
 import app.paisa.budget.Entry
+import app.paisa.budget.Owed
 import app.paisa.budget.RowNote
+import app.paisa.budget.Settlement
+import app.paisa.budget.Share
+import app.paisa.budget.Splits
+import app.paisa.budget.Suggestion
 import app.paisa.data.PlanStore
 import app.paisa.parser.ParseResult
 import app.paisa.parser.SmsParser
@@ -29,7 +34,14 @@ data class LedgerSnapshot(
     /** What the user set on rows by hand, by dedupe key. */
     val notes: Map<String, RowNote> = emptyMap(),
     val rules: Map<String, String> = emptyMap(),
+    val splits: Map<String, List<Share>> = emptyMap(),
+    val settlements: Map<String, Settlement> = emptyMap(),
 ) {
+    /** Who still owes what for split spends, and credits that look like repayments. */
+    val owed: List<Owed> by lazy { Splits.owed(rows.map { it.c }, splits, settlements) }
+    val suggestions: List<Suggestion> by lazy { Splits.suggestions(rows.map { it.c }, owed) }
+    fun row(key: String): LedgerRow? = rows.firstOrNull { it.key == key }
+
     /** Names to offer when picking a category: the Sheet's, else the built-in ones, plus any already in use. */
     val categoryNames: List<String>
         get() = (categories.map { it.name }.ifEmpty { Categories.builtInNames } +
@@ -72,7 +84,9 @@ object Ledger {
         val categories = plan.categories()
         val notes = plan.notes()
         val rules = plan.rules()
-        val classified = Classifier.classify(parsed.map { Entry(it.third, it.first) }, notes, rules, categories)
+        val splits = plan.splits()
+        val settlements = plan.settlements()
+        val classified = Classifier.classify(parsed.map { Entry(it.third, it.first) }, notes, rules, categories, splits, settlements)
             .associateBy { it.entry.key }
         val rows = parsed.map { (t, sms, key) -> LedgerRow(t, sms.rawId, sms.receivedAt, classified.getValue(key)) }
         return LedgerSnapshot(
@@ -83,6 +97,8 @@ object Ledger {
             categories = categories,
             notes = notes,
             rules = rules,
+            splits = splits,
+            settlements = settlements,
         )
     }
 }

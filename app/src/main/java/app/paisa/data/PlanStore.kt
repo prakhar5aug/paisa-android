@@ -6,6 +6,8 @@ import android.database.sqlite.SQLiteDatabase
 import app.paisa.budget.CategoryDef
 import app.paisa.budget.RowNote
 import app.paisa.budget.RowOverride
+import app.paisa.budget.Settlement
+import app.paisa.budget.Share
 import java.util.UUID
 
 /** The user's own choices: row notes, payee rules, categories from the Sheet, sync state, settings. */
@@ -73,6 +75,48 @@ class PlanStore private constructor(private val paisa: PaisaDb) {
         } finally {
             db.endTransaction()
         }
+    }
+
+    // ---------- splits ----------
+
+    fun splits(): Map<String, List<Share>> =
+        db.query("SELECT dedupe_key, person, paise FROM split_share ORDER BY rowid").use { c ->
+            val m = LinkedHashMap<String, MutableList<Share>>()
+            while (c.moveToNext()) m.getOrPut(c.getString(0)) { ArrayList() } += Share(c.getString(1), c.getLong(2))
+            m
+        }
+
+    /** Replaces a spend's split; an empty list removes it (and its repayment links). */
+    fun setSplit(key: String, shares: List<Share>) {
+        db.beginTransaction()
+        try {
+            db.delete("split_share", "dedupe_key = ?", arrayOf(key))
+            shares.filter { it.person.isNotBlank() && it.paise > 0 }.distinctBy { it.person.trim().lowercase() }.forEach { s ->
+                db.insert("split_share", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
+                    put("dedupe_key", key); put("person", s.person.trim()); put("paise", s.paise)
+                })
+            }
+            val people = shares.map { it.person.trim() }
+            db.query("SELECT credit_key, person FROM settlement WHERE debit_key = ?", arrayOf(key)).use { c ->
+                val stale = ArrayList<String>()
+                while (c.moveToNext()) if (c.getString(1) !in people) stale += c.getString(0)
+                stale.forEach { db.delete("settlement", "credit_key = ?", arrayOf(it)) }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun settlements(): Map<String, Settlement> = db.query("SELECT credit_key, debit_key, person FROM settlement").use { c ->
+        buildMap { while (c.moveToNext()) put(c.getString(0), Settlement(c.getString(1), c.getString(2))) }
+    }
+
+    fun setSettlement(creditKey: String, settlement: Settlement?) {
+        if (settlement == null) db.delete("settlement", "credit_key = ?", arrayOf(creditKey))
+        else db.insert("settlement", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
+            put("credit_key", creditKey); put("debit_key", settlement.debitKey); put("person", settlement.person)
+        })
     }
 
     // ---------- sync state ----------

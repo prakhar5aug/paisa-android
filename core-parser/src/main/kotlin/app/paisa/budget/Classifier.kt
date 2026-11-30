@@ -19,6 +19,8 @@ enum class RowKind {
     MONEY_IN,
     /** Marked by the user as not to count. */
     IGNORED,
+    /** Someone paying back their share of a split spend. Neither spending nor money in. */
+    SETTLEMENT,
 }
 
 data class Classified(
@@ -34,11 +36,13 @@ data class Classified(
     val reason: String?,
     /** True when the category was chosen by the user (row or rule), false when guessed. */
     val categoryByUser: Boolean,
+    /** The user's own share when the spend is split with others, else null. */
+    val sharePaise: Long? = null,
 ) {
     val txn: SmsTxn get() = entry.txn
 
-    /** Amount this row adds to its category: refunds and other credits marked as spend subtract. */
-    val budgetPaise: Long get() = if (txn.direction == Direction.DEBIT) txn.amountPaise else -txn.amountPaise
+    /** Amount this row adds to its category: the user's share of a split; refunds and other credits subtract. */
+    val budgetPaise: Long get() = if (txn.direction == Direction.DEBIT) sharePaise ?: txn.amountPaise else -txn.amountPaise
 }
 
 /**
@@ -63,16 +67,20 @@ object Classifier {
         notes: Map<String, RowNote>,
         rules: Map<String, String>,
         categories: List<CategoryDef>,
+        splits: Map<String, List<Share>> = emptyMap(),
+        settlements: Map<String, Settlement> = emptyMap(),
     ): List<Classified> {
-        val pairs = matchTransfers(entries, notes)
+        val pairs = matchTransfers(entries, notes, settlements.keys)
         val lineNames = categories.map { it.name }
         val defaults = Categories.accountDefaults(categories)
-        return entries.map { e ->
+        val first = entries.map { e ->
             val t = e.txn
             val note = notes[e.key]
             val pair = pairs[e.key]
+            val settled = settlements[e.key]
             val (kind, reason) = when {
                 note?.override == RowOverride.IGNORE -> RowKind.IGNORED to "Left out by you"
+                settled != null && t.direction == Direction.CREDIT -> RowKind.SETTLEMENT to "Paid back by ${settled.person}"
                 note?.override == RowOverride.TRANSFER -> RowKind.TRANSFER to (pair?.second ?: "Marked as transfer by you")
                 note?.override == RowOverride.SPEND -> RowKind.SPEND to null
                 pair != null -> RowKind.TRANSFER to pair.second
@@ -80,8 +88,8 @@ object Classifier {
                 t.direction == Direction.DEBIT && t.instrument != Instrument.CREDIT_CARD &&
                     Categories.isCardBillPayee(t.counterparty) -> RowKind.TRANSFER to "Card bill payment"
                 t.direction == Direction.DEBIT -> RowKind.SPEND to null
-                // Card refunds count against the category they came back to, once one is known.
-                t.channel == "REFUND" -> RowKind.SPEND to "Refund"
+                // Refunds count against the category of what was bought.
+                Splits.isRefund(t) -> RowKind.SPEND to "Refund"
                 else -> RowKind.MONEY_IN to null
             }
             var byUser = false
@@ -93,10 +101,17 @@ object Classifier {
                     else -> Categories.keywordCategory(t, lineNames) ?: Categories.accountDefault(t, defaults)
                 }
             }
-            // A refund with no category yet would only be noise in "Uncategorised": show it as money in.
-            val finalKind = if (kind == RowKind.SPEND && t.direction == Direction.CREDIT && category == null && note?.override != RowOverride.SPEND) RowKind.MONEY_IN else kind
-            Classified(e, finalKind, if (finalKind == RowKind.SPEND) category else null,
-                pair?.first, pair?.third, reason, byUser)
+            val share = if (kind == RowKind.SPEND && t.direction == Direction.DEBIT) splits[e.key]?.takeIf { it.isNotEmpty() }
+                ?.let { Splits.myShare(t.amountPaise, it) } else null
+            Classified(e, kind, if (kind == RowKind.SPEND) category else null,
+                if (kind == RowKind.TRANSFER) pair?.first else null, if (kind == RowKind.TRANSFER) pair?.third else null,
+                reason, byUser, share)
+        }
+        // Second pass: a refund with no category of its own takes the category of the purchase it reverses.
+        return first.map { c ->
+            if (c.kind == RowKind.SPEND && c.category == null && c.txn.direction == Direction.CREDIT) {
+                Splits.purchaseCategory(c, first)?.let { c.copy(category = it) } ?: c
+            } else c
         }
     }
 
@@ -108,14 +123,15 @@ object Classifier {
      *
      * Returns dedupe key -> (pair id, reason, other key).
      */
-    fun matchTransfers(entries: List<Entry>, notes: Map<String, RowNote>): Map<String, Triple<String, String, String>> {
+    fun matchTransfers(entries: List<Entry>, notes: Map<String, RowNote>, settled: Set<String> = emptySet()): Map<String, Triple<String, String, String>> {
         val usable = entries.filter {
             val o = notes[it.key]?.override
-            o != RowOverride.SPEND && o != RowOverride.IGNORE
+            o != RowOverride.SPEND && o != RowOverride.IGNORE && it.key !in settled
         }
         val debits = usable.filter { it.txn.direction == Direction.DEBIT && it.txn.instrument != Instrument.CREDIT_CARD && it.txn.channel !in NOT_TRANSFER_CHANNELS }
         val credits = usable.filter {
             it.txn.direction == Direction.CREDIT && it.txn.channel !in NOT_TRANSFER_CHANNELS &&
+                (it.txn.isCardBillPayment || !Splits.isRefund(it.txn)) &&
                 (it.txn.instrument != Instrument.CREDIT_CARD || it.txn.isCardBillPayment)
         }
         val byAmount = credits.groupBy { it.txn.amountPaise }

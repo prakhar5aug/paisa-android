@@ -77,6 +77,7 @@ fun LedgerScreen() {
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var showReview by remember { mutableStateOf(false) }
+    var showOwed by remember { mutableStateOf(false) }
     var range by remember { mutableStateOf<DateRange>(DateRange.ThisMonth) }
     var catFilter by remember { mutableStateOf<CategoryFilter>(CategoryFilter.Any) }
     var editing by remember { mutableStateOf<LedgerRow?>(null) }
@@ -171,24 +172,33 @@ fun LedgerScreen() {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RangePicker(range, today) { range = it; showReview = false }
-            CategoryPicker(catFilter, snap?.categoryNames.orEmpty()) { catFilter = it; showReview = false }
+            RangePicker(range, today) { range = it; showReview = false; showOwed = false }
+            CategoryPicker(catFilter, snap?.categoryNames.orEmpty()) { catFilter = it; showReview = false; showOwed = false }
             val needs = snap?.rows?.count { CategoryFilter.Needs.matches(it) } ?: 0
             FilterChip(
                 selected = catFilter == CategoryFilter.Needs,
-                onClick = { catFilter = if (catFilter == CategoryFilter.Needs) CategoryFilter.Any else CategoryFilter.Needs; showReview = false },
+                onClick = { catFilter = if (catFilter == CategoryFilter.Needs) CategoryFilter.Any else CategoryFilter.Needs; showReview = false; showOwed = false },
                 label = { Text("Needs category ($needs)") },
             )
             FilterChip(
                 selected = showReview,
-                onClick = { showReview = !showReview },
+                onClick = { showReview = !showReview; showOwed = false },
                 label = { Text("Couldn't read (${snap?.unrecognised?.size ?: 0})") },
             )
+            if (snap != null && snap.owed.isNotEmpty()) {
+                FilterChip(
+                    selected = showOwed,
+                    onClick = { showOwed = !showOwed; showReview = false },
+                    label = { Text("Owed to you (${rupees(snap.owed.sumOf { it.leftPaise.coerceAtLeast(0) })})") },
+                )
+            }
         }
         if (snap == null) {
             Text("Reading your SMS…", style = MaterialTheme.typography.bodyMedium)
         } else if (showReview) {
             ReviewList(snap.unrecognised)
+        } else if (showOwed) {
+            OwedList(snap, onChanged = { refresh++ }, onOpen = { editing = it })
         } else if (snap.rows.isEmpty()) {
             Text(
                 "No transactions yet. New bank and card SMS will appear here as they arrive.",
@@ -307,15 +317,18 @@ internal fun rowTag(row: LedgerRow): String = when (row.c.kind) {
     RowKind.TRANSFER -> "Transfer" + (row.c.reason?.let { " · $it" } ?: "")
     RowKind.MONEY_IN -> "Money in"
     RowKind.IGNORED -> "Left out"
+    RowKind.SETTLEMENT -> row.c.reason ?: "Paid back"
     RowKind.SPEND -> {
-        (row.c.category ?: "Needs a category") + if (row.c.reason == "Refund") " · refund" else ""
+        (row.c.category ?: "Needs a category") +
+            (if (row.c.reason == "Refund") " · refund" else "") +
+            (row.c.sharePaise?.let { " · your share ${rupees(it)}" } ?: "")
     }
 }
 
 @Composable
 private fun TxnRow(row: LedgerRow, onTap: (LedgerRow) -> Unit) {
     val t = row.txn
-    val dim = row.c.kind == RowKind.TRANSFER || row.c.kind == RowKind.IGNORED
+    val dim = row.c.kind == RowKind.TRANSFER || row.c.kind == RowKind.IGNORED || row.c.kind == RowKind.SETTLEMENT
     Row(
         Modifier.fillMaxWidth().clickable { onTap(row) }.padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

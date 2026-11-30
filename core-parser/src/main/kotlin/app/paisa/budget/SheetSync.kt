@@ -51,7 +51,8 @@ object SheetSync {
                 key = c.entry.key,
                 date = t.date.toString(),
                 account = Banks.account(t),
-                description = t.counterparty ?: t.channel ?: "",
+                description = (t.counterparty ?: t.channel ?: "") +
+                    (c.sharePaise?.let { " (split of ₹${groupIndian(t.amountPaise / 100)}, your share)" } ?: ""),
                 amountPaise = c.budgetPaise,
                 category = category,
                 prev = synced[c.entry.key],
@@ -79,5 +80,12 @@ object SheetSync {
             }
         }
         return out
+    }
+
+    /** 108632 -> "1,08,632". */
+    internal fun groupIndian(rupees: Long): String {
+        val d = rupees.toString()
+        if (d.length <= 3) return d
+        return d.dropLast(3).reversed().chunked(2).joinToString(",").reversed() + "," + d.takeLast(3)
     }
 }

@@ -41,7 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.format.DateTimeFormatter
 
-private enum class Counts { SPEND, TRANSFER, MONEY_IN, LEAVE_OUT }
+private enum class Counts { SPEND, TRANSFER, MONEY_IN, LEAVE_OUT, PAID_BACK }
 
 /** Tap on a ledger row: say what it counts as and which category, optionally for every row from that payee. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -56,16 +56,30 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
         RowKind.TRANSFER -> Counts.TRANSFER
         RowKind.MONEY_IN -> Counts.MONEY_IN
         RowKind.IGNORED -> Counts.LEAVE_OUT
+        RowKind.SETTLEMENT -> Counts.PAID_BACK
     }
     var counts by remember { mutableStateOf(current) }
     var category by remember { mutableStateOf(row.c.category) }
     val payee = Categories.payeeKey(t.counterparty)
     var always by remember { mutableStateOf(false) }
+    var splitting by remember { mutableStateOf(false) }
+    // Shares this credit could be paying back: still open, or the one it is already linked to.
+    val linked = snap.settlements[row.key]
+    val payable = if (!credit) emptyList() else snap.owed.filter { o ->
+        (o.leftPaise > 0 || (linked != null && o.debitKey == linked.debitKey && o.person == linked.person)) &&
+            snap.row(o.debitKey)?.txn?.date?.let { it <= t.date } == true
+    }.sortedByDescending { o -> snap.suggestions.any { it.creditKey == row.key && it.owed == o } }
+    var payBack by remember {
+        mutableStateOf(
+            linked ?: snap.suggestions.firstOrNull { it.creditKey == row.key }?.owed?.let { app.paisa.budget.Settlement(it.debitKey, it.person) },
+        )
+    }
 
     val options = buildList {
         add(Counts.SPEND to if (credit) "Refund: takes off a category's spend" else "Spending")
         add(Counts.TRANSFER to "Transfer between my accounts or a card bill")
         if (credit) add(Counts.MONEY_IN to "Money in (salary, interest, gift)")
+        if (payable.isNotEmpty()) add(Counts.PAID_BACK to "Someone paying back their share of a split")
         add(Counts.LEAVE_OUT to "Leave out")
     }
     val categories = snap.categoryNames.map { it to it }
@@ -76,7 +90,7 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
             counts == Counts.SPEND -> RowOverride.SPEND
             counts == Counts.TRANSFER -> RowOverride.TRANSFER
             counts == Counts.LEAVE_OUT -> RowOverride.IGNORE
-            else -> null // money in: back to automatic
+            else -> null // money in or paid back: automatic
         }
         val pickedChanged = category != row.c.category || (!row.c.categoryByUser && category != null)
         scope.launch {
@@ -90,6 +104,7 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
                         else -> snap.notes[row.key]?.category
                     }
                     plan.setNote(row.key, RowNote(rowCategory, override))
+                    plan.setSettlement(row.key, if (counts == Counts.PAID_BACK) payBack else null)
                 }.onFailure { CrashLog.record(context, it) }
             }
             onSaved()
@@ -132,11 +147,51 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
                             Text("Always use this for ${t.counterparty}", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
+                    if (!credit) {
+                        val shares = snap.splits[row.key].orEmpty()
+                        Text("Split", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+                        Text(
+                            if (shares.isEmpty()) "Paid for others too? Split it and only your share counts."
+                            else "Your share ${rupees(row.c.budgetPaise)} · " + shares.joinToString(", ") { "${it.person} ${rupees(it.paise)}" },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        TextButton(onClick = { splitting = true }) { Text(if (shares.isEmpty()) "Split with others…" else "Change split…") }
+                    }
+                }
+                if (counts == Counts.PAID_BACK) {
+                    Text("Paying back", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+                    payable.forEach { o ->
+                        val s = app.paisa.budget.Settlement(o.debitKey, o.person)
+                        val spend = snap.row(o.debitKey)
+                        Row(
+                            Modifier.fillMaxWidth().selectable(selected = payBack == s, onClick = { payBack = s }),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = payBack == s, onClick = { payBack = s })
+                            Text(
+                                "${o.person} · ${rupees(o.leftPaise.coerceAtLeast(0))} left · " +
+                                    (spend?.txn?.counterparty ?: "spend") + " " +
+                                    (spend?.txn?.date?.format(DateTimeFormatter.ofPattern("d MMM", IN)) ?: ""),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = ::save) { Text("Save") } },
+        confirmButton = { TextButton(onClick = ::save, enabled = counts != Counts.PAID_BACK || payBack != null) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+    if (splitting) {
+        SplitDialog(row, snap.splits[row.key].orEmpty(), onDismiss = { splitting = false }) { shares ->
+            splitting = false
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    runCatching { PlanStore.get(context).setSplit(row.key, shares) }.onFailure { CrashLog.record(context, it) }
+                }
+                onSaved()
+            }
+        }
+    }
 }
 
