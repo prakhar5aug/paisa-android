@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import app.paisa.budget.CategoryDef
+import app.paisa.budget.PassLink
 import app.paisa.budget.RowNote
 import app.paisa.budget.RowOverride
 import app.paisa.budget.Settlement
@@ -117,6 +118,48 @@ class PlanStore private constructor(private val paisa: PaisaDb) {
         else db.insert("settlement", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
             put("credit_key", creditKey); put("debit_key", settlement.debitKey); put("person", settlement.person)
         })
+    }
+
+    // ---------- pass-through and closing short ----------
+
+    fun passLinks(): List<PassLink> = db.query("SELECT credit_key, debit_key FROM pass_link ORDER BY rowid").use { c ->
+        buildList { while (c.moveToNext()) add(PassLink(c.getString(0), c.getString(1))) }
+    }
+
+    fun addPassLink(link: PassLink) {
+        db.insert("pass_link", SQLiteDatabase.CONFLICT_IGNORE, ContentValues().apply {
+            put("credit_key", link.creditKey); put("debit_key", link.debitKey)
+        })
+    }
+
+    fun writeoffs(): Map<Settlement, Long> = db.query("SELECT debit_key, person, paise FROM writeoff").use { c ->
+        buildMap { while (c.moveToNext()) put(Settlement(c.getString(0), c.getString(1)), c.getLong(2)) }
+    }
+
+    /** Closes [owed] short by [paise] (the gap becomes the user's spend); null reopens it. */
+    fun setWriteoff(owed: Settlement, paise: Long?) {
+        if (paise == null || paise <= 0) db.delete("writeoff", "debit_key = ? AND person = ?", arrayOf(owed.debitKey, owed.person))
+        else db.insert("writeoff", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
+            put("debit_key", owed.debitKey); put("person", owed.person); put("paise", paise)
+        })
+    }
+
+    /**
+     * Removes every link on [key]: pass-through links and the pass-through mark, repayment links, and
+     * (for a spend) its split. The row goes back to automatic.
+     */
+    fun unlink(key: String) {
+        db.beginTransaction()
+        try {
+            db.delete("pass_link", "credit_key = ? OR debit_key = ?", arrayOf(key, key))
+            db.delete("settlement", "credit_key = ? OR debit_key = ?", arrayOf(key, key))
+            db.delete("split_share", "dedupe_key = ?", arrayOf(key))
+            db.delete("writeoff", "debit_key = ?", arrayOf(key))
+            notes()[key]?.takeIf { it.override == RowOverride.PASS_THROUGH }?.let { setNote(key, it.copy(override = null)) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     // ---------- sync state ----------

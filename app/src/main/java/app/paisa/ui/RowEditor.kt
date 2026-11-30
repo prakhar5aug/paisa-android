@@ -30,6 +30,11 @@ import androidx.compose.ui.unit.dp
 import app.paisa.CrashLog
 import app.paisa.budget.Categories
 import app.paisa.budget.CategoryTree
+import app.paisa.budget.Holding
+import app.paisa.budget.PassLink
+import app.paisa.budget.PassThrough
+import app.paisa.budget.Share
+import androidx.compose.runtime.mutableStateListOf
 import app.paisa.budget.RowKind
 import app.paisa.budget.RowNote
 import app.paisa.budget.RowOverride
@@ -42,7 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.format.DateTimeFormatter
 
-private enum class Counts { SPEND, TRANSFER, MONEY_IN, LEAVE_OUT, PAID_BACK }
+private enum class Counts { SPEND, TRANSFER, MONEY_IN, LEAVE_OUT, PAID_BACK, PASS_THROUGH }
 
 /** Tap on a ledger row: say what it counts as and which category, optionally for every row from that payee. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -58,12 +63,18 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
         RowKind.MONEY_IN -> Counts.MONEY_IN
         RowKind.IGNORED -> Counts.LEAVE_OUT
         RowKind.SETTLEMENT -> Counts.PAID_BACK
+        RowKind.PASS_THROUGH -> Counts.PASS_THROUGH
     }
     var counts by remember { mutableStateOf(current) }
     var category by remember { mutableStateOf(row.c.category) }
     val payee = Categories.payeeKey(t.counterparty)
     var always by remember { mutableStateOf(false) }
     var splitting by remember { mutableStateOf(false) }
+    var forSomeone by remember { mutableStateOf(false) }
+    var linking by remember { mutableStateOf(false) }
+    // Onward payments picked for a pass-through credit.
+    val passPicked = remember { mutableStateListOf<String>() }
+    val held = snap.holdings.firstOrNull { it.creditKey == row.key }
     // Shares this credit could be paying back: still open, or the one it is already linked to.
     val linked = snap.settlements[row.key]
     val payable = if (!credit) emptyList() else snap.owed.filter { o ->
@@ -80,7 +91,9 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
         add(Counts.SPEND to if (credit) "Refund: takes off a category's spend" else "Spending")
         add(Counts.TRANSFER to "Transfer between my accounts or a card bill")
         if (credit) add(Counts.MONEY_IN to "Money in (salary, interest, gift)")
-        if (payable.isNotEmpty()) add(Counts.PAID_BACK to "Someone paying back their share of a split")
+        if (payable.isNotEmpty() || current == Counts.PAID_BACK) add(Counts.PAID_BACK to "Someone paying back their share of a split")
+        if (credit) add(Counts.PASS_THROUGH to "Money I'm passing on to someone else")
+        else if (current == Counts.PASS_THROUGH) add(Counts.PASS_THROUGH to "Passed on for someone else")
         add(Counts.LEAVE_OUT to "Leave out")
     }
     val tree = snap.tree
@@ -91,6 +104,7 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
             counts == Counts.SPEND -> RowOverride.SPEND
             counts == Counts.TRANSFER -> RowOverride.TRANSFER
             counts == Counts.LEAVE_OUT -> RowOverride.IGNORE
+            counts == Counts.PASS_THROUGH && credit -> RowOverride.PASS_THROUGH
             else -> null // money in or paid back: automatic
         }
         val pickedChanged = category != row.c.category || (!row.c.categoryByUser && category != null)
@@ -98,6 +112,8 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
             withContext(Dispatchers.IO) {
                 runCatching {
                     val plan = PlanStore.get(context)
+                    if (current == Counts.PASS_THROUGH && counts != Counts.PASS_THROUGH) plan.unlink(row.key)
+                    if (counts == Counts.PASS_THROUGH && credit) passPicked.forEach { plan.addPassLink(PassLink(row.key, it)) }
                     val rowCategory = when {
                         counts != Counts.SPEND -> null
                         always && payee != null -> { plan.setRule(payee, category); null }
@@ -179,9 +195,36 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
                             else "Your share ${rupees(row.c.budgetPaise)} · " + shares.joinToString(", ") { "${it.person} ${rupees(it.paise)}" },
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        TextButton(onClick = { splitting = true }) { Text(if (shares.isEmpty()) "Split with others…" else "Change split…") }
+                        Row {
+                            TextButton(onClick = { splitting = true }) { Text(if (shares.isEmpty()) "Split with others…" else "Change split…") }
+                            if (shares.isEmpty()) TextButton(onClick = { forSomeone = true }) { Text("Paid for someone…") }
+                        }
                     }
                 }
+                if (counts == Counts.PASS_THROUGH && credit) {
+                    Text("Passed on", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+                    Text(
+                        "Not spending and not money in. " + (held?.let { "Still holding ${rupees(it.heldPaise)}." } ?: "Pick the payment that passed it on, or link it later."),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    snap.passSuggestions.filter { it.creditKey == row.key }.mapNotNull { snap.row(it.debitKey) }
+                        .ifEmpty { if (held == null) PassThrough.suggestions(snap.rows.map { it.c }, snap.passLinks, listOf(Holding(row.key, t.amountPaise, emptyList()))).mapNotNull { snap.row(it.debitKey) } else emptyList() }
+                        .forEach { d ->
+                            val on = d.key in passPicked
+                            Row(
+                                Modifier.fillMaxWidth().selectable(selected = on, onClick = { if (on) passPicked.remove(d.key) else passPicked.add(d.key) }),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(checked = on, onCheckedChange = { if (on) passPicked.remove(d.key) else passPicked.add(d.key) })
+                                Text(
+                                    "−${rupees(d.txn.amountPaise)} · ${d.txn.counterparty ?: "payment"} · ${d.txn.date.format(DateTimeFormatter.ofPattern("d MMM", IN))}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        }
+                }
+                LinkedSummary(row, snap, onSaved)
+                TextButton(onClick = { linking = true }) { Text("Link with…") }
                 if (counts == Counts.PAID_BACK) {
                     Text("Paying back", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
                     payable.forEach { o ->
@@ -210,6 +253,20 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+    if (forSomeone) {
+        PaidForDialog(row, onDismiss = { forSomeone = false }) { name ->
+            forSomeone = false
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    runCatching { PlanStore.get(context).setSplit(row.key, listOf(Share(name, t.amountPaise))) }.onFailure { CrashLog.record(context, it) }
+                }
+                onSaved()
+            }
+        }
+    }
+    if (linking) {
+        LinkDialog(row, snap, onDismiss = { linking = false }, onDone = { linking = false; onSaved() })
+    }
     if (splitting) {
         SplitDialog(row, snap.splits[row.key].orEmpty(), onDismiss = { splitting = false }) { shares ->
             splitting = false

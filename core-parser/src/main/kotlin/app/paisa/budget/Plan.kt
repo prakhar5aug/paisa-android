@@ -11,6 +11,8 @@ data class CategoryDef(val name: String, val paidFrom: String = "", val major: S
 }
 
 /** What the user set on one ledger row by hand. */
-enum class RowOverride { TRANSFER, SPEND, IGNORE }
+enum class RowOverride { TRANSFER, SPEND, IGNORE,
+    /** Money received for someone else, to be passed on. */
+    PASS_THROUGH }
 
 data class RowNote(val category: String? = null, val override: RowOverride? = null)

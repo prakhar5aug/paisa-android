@@ -25,6 +25,7 @@ import app.paisa.sms.LedgerSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 /** Who still owes the user for split spends, with credits that look like their repayments. */
@@ -34,6 +35,12 @@ internal fun OwedList(snap: LedgerSnapshot, onChanged: () -> Unit, onOpen: (Ledg
     val scope = rememberCoroutineScope()
     val day = DateTimeFormatter.ofPattern("d MMM", IN)
     val owed = snap.owed.sortedWith(compareBy<app.paisa.budget.Owed> { it.leftPaise <= 0 }.thenByDescending { snap.row(it.debitKey)?.txn?.date })
+    fun io(block: (PlanStore) -> Unit) {
+        scope.launch {
+            withContext(Dispatchers.IO) { runCatching { block(PlanStore.get(context)) }.onFailure { CrashLog.record(context, it) } }
+            onChanged()
+        }
+    }
     fun link(creditKey: String, s: Settlement) {
         scope.launch {
             withContext(Dispatchers.IO) {
@@ -51,7 +58,12 @@ internal fun OwedList(snap: LedgerSnapshot, onChanged: () -> Unit, onOpen: (Ledg
         items(owed, key = { it.debitKey + "|" + it.person }) { o ->
             val spend = snap.row(o.debitKey)
             val done = o.leftPaise <= 0
-            val colour = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+            val late = !done && spend != null && spend.txn.date.isBefore(LocalDate.now().minusDays(30))
+            val colour = when {
+                done -> MaterialTheme.colorScheme.onSurfaceVariant
+                late -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.onSurface
+            }
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                 Row(Modifier.fillMaxWidth().clickable { spend?.let(onOpen) }, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -62,7 +74,23 @@ internal fun OwedList(snap: LedgerSnapshot, onChanged: () -> Unit, onOpen: (Ledg
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Text(if (done) "Settled" else "${rupees(o.leftPaise)} left", style = MaterialTheme.typography.bodyLarge, color = colour)
+                    Text(
+                        when {
+                            o.writtenOffPaise > 0 && done -> "Closed"
+                            done -> "Settled"
+                            late -> "${rupees(o.leftPaise)} left · 30+ days"
+                            else -> "${rupees(o.leftPaise)} left"
+                        },
+                        style = MaterialTheme.typography.bodyLarge, color = colour,
+                    )
+                }
+                val id = Settlement(o.debitKey, o.person)
+                if (!done) {
+                    TextButton(onClick = { io { it.setWriteoff(id, o.leftPaise) } }) {
+                        Text("Close: ${rupees(o.leftPaise)} won't come back, count it as my spend")
+                    }
+                } else if (o.writtenOffPaise > 0) {
+                    TextButton(onClick = { io { it.setWriteoff(id, null) } }) { Text("Reopen") }
                 }
                 if (!done) {
                     snap.suggestions.filter { it.owed == o }.forEach { s ->
@@ -76,6 +104,59 @@ internal fun OwedList(snap: LedgerSnapshot, onChanged: () -> Unit, onOpen: (Ledg
                             )
                             TextButton(onClick = { link(s.creditKey, Settlement(o.debitKey, o.person)) }) { Text("Link") }
                         }
+                    }
+                }
+            }
+            HorizontalDivider()
+        }
+    }
+}
+
+/** Money received for others and not yet passed on, with payments that look like passing it on. */
+@Composable
+internal fun HoldingList(snap: LedgerSnapshot, onChanged: () -> Unit, onOpen: (LedgerRow) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val day = DateTimeFormatter.ofPattern("d MMM", IN)
+    Text(
+        "Money that came in for someone else. Link the payment that passed it on; both then stay out of your spending.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    LazyColumn {
+        items(snap.holdings.sortedByDescending { it.heldPaise }, key = { it.creditKey }) { h ->
+            val credit = snap.row(h.creditKey)
+            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                Row(Modifier.fillMaxWidth().clickable { credit?.let(onOpen) }, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(credit?.txn?.counterparty ?: "Money in", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "+${rupees(credit?.txn?.amountPaise ?: 0)} on ${credit?.txn?.date?.format(day) ?: ""}" +
+                                (if (h.passedOn.isNotEmpty()) " · passed on ${h.passedOn.size}" else ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(if (h.heldPaise > 0) "${rupees(h.heldPaise)} held" else "Passed on", style = MaterialTheme.typography.bodyLarge)
+                }
+                snap.passSuggestions.filter { it.creditKey == h.creditKey }.forEach { s ->
+                    val d = snap.row(s.debitKey) ?: return@forEach
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Passed on? −${rupees(d.txn.amountPaise)} to ${d.txn.counterparty ?: "someone"} on ${d.txn.date.format(day)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    runCatching { PlanStore.get(context).addPassLink(app.paisa.budget.PassLink(h.creditKey, s.debitKey)) }
+                                        .onFailure { CrashLog.record(context, it) }
+                                }
+                                onChanged()
+                            }
+                        }) { Text("Link") }
                     }
                 }
             }

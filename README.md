@@ -55,6 +55,15 @@ set in Settings) are suggested as Everyday UPI and count there until confirmed; 
 blank. One tap on Confirm accepts a suggestion. Shared costs paid in full, like a badminton court, use
 Split.
 
+Pass-through and paid for someone: "Paid for someone…" on a spend puts the whole amount in Owed to you
+(your share ₹0); repayments are suggested and linked as for splits, a share unpaid after 30 days is
+flagged, and closing it short counts the gap under People & Giving. A credit marked "Money I'm passing on"
+suggests the payment that passed it on (up to 7 days later); both are left out of spending, and anything
+not yet passed on shows under "Holding for others". "Link with…" on any row links it to any other rows,
+past or present, as pass-through, paid for someone or a repayment, and "Unlink all" undoes it. The Sheet
+gets Major "Pass-through" for these rows with Amount ₹0, plus Full amount, Person, Owed to me, Holding and
+Link id columns.
+
 ## For developers
 
 - `core-parser`: pure Kotlin, SMS filtering, parsing and dedupe keys. Run `./gradlew :core-parser:test`.
