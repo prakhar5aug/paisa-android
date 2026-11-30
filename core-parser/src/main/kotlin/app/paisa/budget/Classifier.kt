@@ -1,0 +1,203 @@
+package app.paisa.budget
+
+import app.paisa.parser.Direction
+import app.paisa.parser.Instrument
+import app.paisa.parser.SmsTxn
+import java.security.MessageDigest
+import java.time.temporal.ChronoUnit
+import kotlin.math.abs
+
+/** One ledger row to classify. [key] is its dedupe key, which also keys the user's notes. */
+data class Entry(val key: String, val txn: SmsTxn)
+
+enum class RowKind {
+    /** Money leaving to a merchant, biller, EMI or investment. Counts in the budget. */
+    SPEND,
+    /** A move between the user's own accounts, or a credit card bill payment. Never counts. */
+    TRANSFER,
+    /** Money coming in (salary, interest, cashback). Shown, never counted: no income tracking. */
+    MONEY_IN,
+    /** Marked by the user as not to count. */
+    IGNORED,
+    /** Someone paying back their share of a split spend. Neither spending nor money in. */
+    SETTLEMENT,
+}
+
+data class Classified(
+    val entry: Entry,
+    val kind: RowKind,
+    /** Category name, or null when not yet categorised. Only set for SPEND rows. */
+    val category: String?,
+    /** Shared by the two sides of a matched transfer; same as the Sheet's transfer_pair_id. */
+    val pairId: String?,
+    /** The other side of the pair. */
+    val pairKey: String?,
+    /** Short reason shown in the app, e.g. "Moved to SBI ··7777" or "Card bill payment". */
+    val reason: String?,
+    /** True when the category was chosen by the user (row or rule), false when guessed. */
+    val categoryByUser: Boolean,
+    /** The user's own share when the spend is split with others, else null. */
+    val sharePaise: Long? = null,
+) {
+    val txn: SmsTxn get() = entry.txn
+
+    /** Amount this row adds to its category: the user's share of a split; refunds and other credits subtract. */
+    val budgetPaise: Long get() = if (txn.direction == Direction.DEBIT) sharePaise ?: txn.amountPaise else -txn.amountPaise
+}
+
+/**
+ * Classifies ledger rows: pairs own-account transfers, marks card bill payments, and picks categories.
+ * Pure function of the rows, the user's notes and rules, and the categories, so it re-runs on every
+ * ledger build and the result never drifts from the SMS.
+ */
+object Classifier {
+
+    /** A matched transfer may land up to this many days after it left (NEFT at night, holidays). */
+    private const val MAX_DAYS_AFTER = 3L
+    /** Banks sometimes date the credit SMS a day before the debit SMS. */
+    private const val MAX_DAYS_BEFORE = 1L
+    /** Pairs with no shared reference or account digits must be at least this big (₹1,000). */
+    private const val WEAK_PAIR_MIN_PAISE = 1_000_00L
+
+    private val TRANSFER_CHANNELS = setOf("IMPS", "NEFT", "RTGS", "UPI", "TRANSFER", "PAYMENT", null)
+    private val NOT_TRANSFER_CHANNELS = setOf("INTEREST", "CASHBACK", "REFUND", "CARD", "FASTAG", "ATM")
+
+    fun classify(
+        entries: List<Entry>,
+        notes: Map<String, RowNote>,
+        rules: Map<String, String>,
+        categories: List<CategoryDef>,
+        splits: Map<String, List<Share>> = emptyMap(),
+        settlements: Map<String, Settlement> = emptyMap(),
+    ): List<Classified> {
+        val pairs = matchTransfers(entries, notes, settlements.keys)
+        val lineNames = categories.map { it.name }
+        val defaults = Categories.accountDefaults(categories)
+        val first = entries.map { e ->
+            val t = e.txn
+            val note = notes[e.key]
+            val pair = pairs[e.key]
+            val settled = settlements[e.key]
+            val (kind, reason) = when {
+                note?.override == RowOverride.IGNORE -> RowKind.IGNORED to "Left out by you"
+                settled != null && t.direction == Direction.CREDIT -> RowKind.SETTLEMENT to "Paid back by ${settled.person}"
+                note?.override == RowOverride.TRANSFER -> RowKind.TRANSFER to (pair?.second ?: "Marked as transfer by you")
+                note?.override == RowOverride.SPEND -> RowKind.SPEND to null
+                pair != null -> RowKind.TRANSFER to pair.second
+                t.isCardBillPayment -> RowKind.TRANSFER to "Card bill payment"
+                t.direction == Direction.DEBIT && t.instrument != Instrument.CREDIT_CARD &&
+                    Categories.isCardBillPayee(t.counterparty) -> RowKind.TRANSFER to "Card bill payment"
+                t.direction == Direction.DEBIT -> RowKind.SPEND to null
+                // Refunds count against the category of what was bought.
+                Splits.isRefund(t) -> RowKind.SPEND to "Refund"
+                else -> RowKind.MONEY_IN to null
+            }
+            var byUser = false
+            val category = if (kind != RowKind.SPEND) null else {
+                val payee = Categories.payeeKey(t.counterparty)
+                when {
+                    note?.category != null -> { byUser = true; note.category }
+                    payee != null && rules[payee] != null -> { byUser = true; rules.getValue(payee) }
+                    else -> Categories.keywordCategory(t, lineNames) ?: Categories.accountDefault(t, defaults)
+                }
+            }
+            val share = if (kind == RowKind.SPEND && t.direction == Direction.DEBIT) splits[e.key]?.takeIf { it.isNotEmpty() }
+                ?.let { Splits.myShare(t.amountPaise, it) } else null
+            Classified(e, kind, if (kind == RowKind.SPEND) category else null,
+                if (kind == RowKind.TRANSFER) pair?.first else null, if (kind == RowKind.TRANSFER) pair?.third else null,
+                reason, byUser, share)
+        }
+        // Second pass: a refund with no category of its own takes the category of the purchase it reverses.
+        return first.map { c ->
+            if (c.kind == RowKind.SPEND && c.category == null && c.txn.direction == Direction.CREDIT) {
+                Splits.purchaseCategory(c, first)?.let { c.copy(category = it) } ?: c
+            } else c
+        }
+    }
+
+    /**
+     * Pairs a debit from one own account with a credit of the same amount on another own account
+     * within a few days. Strong signs (same reference, the other account's digits in the SMS, a card
+     * bill payment) win; plain same-amount pairs must be at least ₹1,000 so a ₹500 UPI to a shop never
+     * pairs with an unrelated ₹500 received. Each row pairs at most once, best match first.
+     *
+     * Returns dedupe key -> (pair id, reason, other key).
+     */
+    fun matchTransfers(entries: List<Entry>, notes: Map<String, RowNote>, settled: Set<String> = emptySet()): Map<String, Triple<String, String, String>> {
+        val usable = entries.filter {
+            val o = notes[it.key]?.override
+            o != RowOverride.SPEND && o != RowOverride.IGNORE && it.key !in settled
+        }
+        val debits = usable.filter { it.txn.direction == Direction.DEBIT && it.txn.instrument != Instrument.CREDIT_CARD && it.txn.channel !in NOT_TRANSFER_CHANNELS }
+        val credits = usable.filter {
+            it.txn.direction == Direction.CREDIT && it.txn.channel !in NOT_TRANSFER_CHANNELS &&
+                (it.txn.isCardBillPayment || !Splits.isRefund(it.txn)) &&
+                (it.txn.instrument != Instrument.CREDIT_CARD || it.txn.isCardBillPayment)
+        }
+        val byAmount = credits.groupBy { it.txn.amountPaise }
+
+        data class Cand(val d: Entry, val c: Entry, val score: Int, val days: Long)
+        val cands = ArrayList<Cand>()
+        for (d in debits) {
+            for (c in byAmount[d.txn.amountPaise].orEmpty()) {
+                if (c.txn.accountKey == d.txn.accountKey) continue
+                val days = ChronoUnit.DAYS.between(d.txn.date, c.txn.date)
+                if (days > MAX_DAYS_AFTER || days < -MAX_DAYS_BEFORE) continue
+                val s = score(d.txn, c.txn, notes[d.key]?.override == RowOverride.TRANSFER || notes[c.key]?.override == RowOverride.TRANSFER)
+                    ?: continue
+                cands += Cand(d, c, s - 5 * abs(days).toInt(), abs(days))
+            }
+        }
+        cands.sortWith(compareByDescending<Cand> { it.score }.thenBy { it.days }.thenBy { it.d.key }.thenBy { it.c.key })
+        val out = HashMap<String, Triple<String, String, String>>()
+        for (k in cands) {
+            if (k.d.key in out || k.c.key in out) continue
+            val id = pairId(k.d.key, k.c.key)
+            val cardPay = k.c.txn.isCardBillPayment
+            out[k.d.key] = Triple(id, if (cardPay) "Paid ${label(k.c.txn)} bill" else "Moved to ${label(k.c.txn)}", k.c.key)
+            out[k.c.key] = Triple(id, if (cardPay) "Bill paid from ${label(k.d.txn)}" else "Moved from ${label(k.d.txn)}", k.d.key)
+        }
+        return out
+    }
+
+    /** Null when the two rows must not pair. */
+    private fun score(d: SmsTxn, c: SmsTxn, userSaysTransfer: Boolean): Int? {
+        var s = 10
+        var strong = userSaysTransfer
+        if (d.reference != null && c.reference != null && d.reference.equals(c.reference, ignoreCase = true)) { s += 100; strong = true }
+        if (mentions(d.counterparty, c.last4) || mentions(c.counterparty, d.last4)) { s += 50; strong = true }
+        if (c.isCardBillPayment) { s += 30; strong = true }
+        if (c.isCardBillPayment && Categories.isCardBillPayee(d.counterparty)) s += 30
+        if (d.channel in TRANSFER_CHANNELS && c.channel in TRANSFER_CHANNELS) s += 5
+        // A debit to a known merchant is a purchase, whatever happens to arrive elsewhere that day.
+        if (!strong && Categories.keywordIntent(d) != null) return null
+        if (!strong && d.amountPaise < WEAK_PAIR_MIN_PAISE) return null
+        if (userSaysTransfer) s += 20
+        return s
+    }
+
+    /** True when [text] shows the account digits [last4] (e.g. "A/c XX222" for account ending 222). */
+    private fun mentions(text: String?, last4: String?): Boolean {
+        if (text == null || last4 == null || last4.length < 3) return false
+        return Regex("\\d{3,}").findAll(text).any { m ->
+            val v = m.value
+            v.endsWith(last4) || (v.length >= 3 && last4.endsWith(v))
+        }
+    }
+
+    private fun label(t: SmsTxn): String {
+        val kind = when (t.instrument) {
+            Instrument.CREDIT_CARD -> " card"
+            Instrument.PREPAID_CARD -> " prepaid card"
+            Instrument.DEPOSIT -> " FD"
+            else -> ""
+        }
+        return Banks.display(t.bank) + kind + (t.last4?.let { " ··$it" } ?: "")
+    }
+
+    fun pairId(a: String, b: String): String {
+        val (x, y) = if (a < b) a to b else b to a
+        val h = MessageDigest.getInstance("SHA-256").digest("$x|$y".toByteArray())
+        return "tp-" + h.take(6).joinToString("") { "%02x".format(it) }
+    }
+}

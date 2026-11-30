@@ -5,11 +5,16 @@ import android.app.Application
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import app.paisa.sms.SmsStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Before
 import org.junit.Rule
+import app.paisa.data.PaisaDb
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
@@ -20,6 +25,8 @@ import org.robolectric.annotation.Config
 class LedgerScreenTest {
 
     @get:Rule val compose = createComposeRule()
+
+    @Before fun freshDb() = PaisaDb.resetForTests()
 
     @Test fun allowButtonDoesNotCrash() {
         compose.setContent { LedgerScreen() }
@@ -35,10 +42,78 @@ class LedgerScreenTest {
         store.insert("AD-HDFCBK-S", "Spent Rs.378 On HDFC Bank Card 4321 At Swiggy On 2026-10-04:20:57:43.Not You?", now)
         store.insert("AD-HDFCBK-S", "Something new from your bank worth Rs 10 today", now + 1)
         compose.setContent { LedgerScreen() }
+        showAllDates()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Swiggy").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("HDFC card ··4321 · CARD").assertExists()
+        compose.onNodeWithText("Food").assertExists()
         compose.onNodeWithText("Couldn't read (1)").performClick()
         compose.onNodeWithText("Something new from your bank worth Rs 10 today").assertExists()
+    }
+
+    @Test fun transfersArePairedAndRowsCanBeLeftOut() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(ctx).grantPermissions(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
+        val store = SmsStore.get(ctx)
+        val now = System.currentTimeMillis()
+        store.insert("AD-ICICIT-S", "ICICI Bank Acct XX111 debited with Rs 55,000.00 on 01-Nov-26 &amp; Acct XX7777 credited.IMPS:600000000002. Call 18002662 for dispute or SMS BLOCK 111 to 9215676766", now)
+        store.insert("AD-SBIINB-S", "Dear Customer, INR 55,000.00 credited to your A/c No XX7777 on 01/11/2026 through IMPS with UTR 600000000002 by ASHA VERMA, INFO: TRANSFER-SBI", now + 1)
+        store.insert("CP-EQUTAS-S", "INR 70.00 debited from Equitas-4444 via UPI -Ref:600000000005 to HAPPY Shakes on 30-10-26.Bal INR 11,522.19.Not U?SMS BLOCK UPI to 7045030000", now + 2)
+        compose.setContent { LedgerScreen() }
+        showAllDates()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Transfer · Moved to SBI ··7777").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Transfer · Moved from ICICI ··111").assertExists()
+        compose.onNodeWithText("Needs category (1)").performClick()
+        compose.onNodeWithText("HAPPY Shakes").performClick()
+        compose.onNodeWithText("Leave out").performClick()
+        compose.onNodeWithText("Save").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Needs category (0)").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun splitSpendAndLinkRepayment() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(ctx).grantPermissions(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
+        val store = SmsStore.get(ctx)
+        val now = System.currentTimeMillis()
+        store.insert("AD-HDFCBK-S", "Spent Rs.2100 On HDFC Bank Card 4321 At Swiggy On 2026-10-04:20:57:43.Not You?", now)
+        store.insert("AD-SBIINB-S", "Dear Customer, INR 700.00 credited to your A/c No XX7777 on 06/10/2026 through IMPS with UTR 600000000009 by RAHUL KUMAR, INFO: TRANSFER-SBI", now + 1)
+        compose.setContent { LedgerScreen() }
+        showAllDates()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Swiggy").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Swiggy").performClick()
+        compose.onNodeWithText("Split with others…").performScrollTo().performClick()
+        compose.onAllNodesWithText("Name").onLast().performTextInput("Rahul")
+        compose.onNodeWithText("Add person").performClick()
+        compose.onAllNodesWithText("Name").onLast().performTextInput("Asha")
+        compose.onNodeWithText("Your share: ₹700 · each other person ₹700").assertExists()
+        compose.onAllNodesWithText("Save").onLast().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Food · your share ₹700").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Owed to you (₹1,400)").performClick()
+        compose.onNodeWithText("Link").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Owed to you (₹700)").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Settled").assertExists()
+    }
+
+    private fun showAllDates() {
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("This month ▾").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("This month ▾").performClick()
+        compose.onNodeWithText("All dates").performClick()
+    }
+
+    @Test fun categoryFilterShowsOnlyThatCategory() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(ctx).grantPermissions(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
+        val store = SmsStore.get(ctx)
+        val today = java.time.LocalDate.now()
+        val now = System.currentTimeMillis()
+        store.insert("AD-HDFCBK-S", "Spent Rs.378 On HDFC Bank Card 4321 At Swiggy On $today:20:57:43.Not You?", now)
+        store.insert("AD-HDFCBK-S", "Spent Rs.215 On HDFC Bank Card 4321 At Zepto On $today:21:57:43.Not You?", now + 1)
+        compose.setContent { LedgerScreen() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Zepto").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("₹593 spent").assertExists()
+        compose.onNodeWithText("All categories ▾").performClick()
+        compose.onAllNodesWithText("Groceries").onLast().performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Swiggy").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("₹215 spent").assertExists()
     }
 
     @Test fun grantedScreenShowsCollector() {
@@ -46,7 +121,7 @@ class LedgerScreenTest {
             .grantPermissions(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
         compose.setContent { LedgerScreen() }
         compose.onNodeWithText("Ledger").assertExists()
-        compose.onNodeWithText("Scan inbox").performClick()
+        compose.onNodeWithText("Scan").performClick()
         compose.waitForIdle()
     }
 }

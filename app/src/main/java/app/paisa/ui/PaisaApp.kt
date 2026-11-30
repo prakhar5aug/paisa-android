@@ -5,10 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AccountBalance
-import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
@@ -24,7 +21,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -32,17 +28,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 
-private enum class Tab(val route: String, val label: String, val icon: ImageVector, val emptyText: String) {
-    HOME("home", "Home", Icons.Outlined.Home,
-        "This month's spend, income and savings rate will show here once your first SMS or statement is added."),
-    LEDGER("ledger", "Ledger", Icons.AutoMirrored.Outlined.ReceiptLong,
-        "No transactions yet. Bank and card SMS will start appearing here in the next update."),
-    BUDGET("budget", "Budget", Icons.Outlined.PieChart,
-        "Your monthly budgets and yearly policies will be set up here."),
-    WEALTH("wealth", "Wealth", Icons.Outlined.AccountBalance,
-        "Bank balances, investments, EPF, NPS, PPF and loans will add up here."),
-    SETTINGS("settings", "Settings", Icons.Outlined.Settings,
-        "Sources, rules and household members will be managed here."),
+/** The app only collects: budgets and wealth live in the Google Sheet and web dashboard. */
+private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
+    LEDGER("ledger", "Ledger", Icons.AutoMirrored.Outlined.ReceiptLong),
+    SETTINGS("settings", "Settings", Icons.Outlined.Settings),
 }
 
 @Composable
@@ -71,32 +60,16 @@ fun PaisaApp() {
             }
         },
     ) { padding ->
-        NavHost(nav, startDestination = Tab.HOME.route, modifier = Modifier.padding(padding)) {
+        NavHost(nav, startDestination = Tab.LEDGER.route, modifier = Modifier.padding(padding)) {
             Tab.entries.forEach { tab ->
                 composable(tab.route) {
-                    if (tab == Tab.LEDGER) LedgerScreen() else EmptyState(tab.label, tab.emptyText)
+                    when (tab) {
+                        Tab.LEDGER -> LedgerScreen()
+                        Tab.SETTINGS -> SettingsScreen()
+                    }
                 }
             }
         }
-    }
-}
-
-/** No sample data: every screen starts empty and says what will fill it. */
-@Composable
-private fun EmptyState(title: String, text: String) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(title, style = MaterialTheme.typography.headlineSmall)
-        Text(
-            text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 12.dp),
-        )
     }
 }
 

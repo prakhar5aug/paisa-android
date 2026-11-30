@@ -1,26 +1,56 @@
 package app.paisa.sms
 
 import android.content.Context
-import app.paisa.parser.Direction
+import app.paisa.budget.Categories
+import app.paisa.budget.CategoryDef
+import app.paisa.budget.Classified
+import app.paisa.budget.Classifier
+import app.paisa.budget.Entry
+import app.paisa.budget.Owed
+import app.paisa.budget.RowNote
+import app.paisa.budget.Settlement
+import app.paisa.budget.Share
+import app.paisa.budget.Splits
+import app.paisa.budget.Suggestion
+import app.paisa.data.PlanStore
 import app.paisa.parser.ParseResult
 import app.paisa.parser.SmsParser
 import app.paisa.parser.SmsTxn
 import java.time.Instant
 import java.time.ZoneId
 
-/** A parsed transaction plus the SMS it came from. */
-data class LedgerRow(val txn: SmsTxn, val rawId: String, val receivedAt: Long)
+/** A parsed transaction plus the SMS it came from and how it counts. */
+data class LedgerRow(val txn: SmsTxn, val rawId: String, val receivedAt: Long, val c: Classified) {
+    val key: String get() = c.entry.key
+}
 
 data class LedgerSnapshot(
     val rows: List<LedgerRow>,
     val unrecognised: List<RawSms>,
     val ignoredCount: Int,
     val duplicateCount: Int,
-)
+    /** Categories from the Sheet's Categories tab (empty until the first sync). */
+    val categories: List<CategoryDef>,
+    /** What the user set on rows by hand, by dedupe key. */
+    val notes: Map<String, RowNote> = emptyMap(),
+    val rules: Map<String, String> = emptyMap(),
+    val splits: Map<String, List<Share>> = emptyMap(),
+    val settlements: Map<String, Settlement> = emptyMap(),
+) {
+    /** Who still owes what for split spends, and credits that look like repayments. */
+    val owed: List<Owed> by lazy { Splits.owed(rows.map { it.c }, splits, settlements) }
+    val suggestions: List<Suggestion> by lazy { Splits.suggestions(rows.map { it.c }, owed) }
+    fun row(key: String): LedgerRow? = rows.firstOrNull { it.key == key }
+
+    /** Names to offer when picking a category: the Sheet's, else the built-in ones, plus any already in use. */
+    val categoryNames: List<String>
+        get() = (categories.map { it.name }.ifEmpty { Categories.builtInNames } +
+            rows.mapNotNull { it.c.category } + rules.values).distinctBy { it.lowercase() }
+}
 
 /**
- * Builds the ledger from the kept SMS. Parsing is cheap, so it runs over all SMS each time; the
- * proper encrypted ledger table with categories and transfer pairing comes in Phase 2.
+ * Builds the ledger from the kept SMS, then classifies it: transfers paired, card bills marked,
+ * categories picked. Parsing is cheap, so it runs over all SMS each time.
  */
 object Ledger {
 
@@ -28,9 +58,10 @@ object Ledger {
 
     fun build(context: Context): LedgerSnapshot {
         val store = SmsStore.get(context)
+        val plan = PlanStore.get(context)
         val all = store.all().sortedBy { it.receivedAt }
         val seen = HashSet<String>()
-        val rows = ArrayList<LedgerRow>()
+        val parsed = ArrayList<Triple<SmsTxn, RawSms, String>>()
         val unrecognised = ArrayList<RawSms>()
         val status = HashMap<String, String>()
         var ignored = 0
@@ -40,7 +71,8 @@ object Ledger {
             when (val r = SmsParser.parse(sms.sender, sms.body, day)) {
                 is ParseResult.Txn -> {
                     status[sms.rawId] = "yes"
-                    if (seen.add(r.txn.dedupeKey())) rows += LedgerRow(r.txn, sms.rawId, sms.receivedAt) else duplicates++
+                    val key = r.txn.dedupeKey()
+                    if (seen.add(key)) parsed += Triple(r.txn, sms, key) else duplicates++
                 }
                 is ParseResult.Ignored -> { status[sms.rawId] = "no"; ignored++ }
                 ParseResult.Unrecognised -> { status[sms.rawId] = "needs_review"; unrecognised += sms }
@@ -48,19 +80,25 @@ object Ledger {
         }
         val byId = all.associateBy { it.rawId }
         store.setParsed(status.filter { (id, v) -> byId[id]?.parsed != v })
+
+        val categories = plan.categories()
+        val notes = plan.notes()
+        val rules = plan.rules()
+        val splits = plan.splits()
+        val settlements = plan.settlements()
+        val classified = Classifier.classify(parsed.map { Entry(it.third, it.first) }, notes, rules, categories, splits, settlements)
+            .associateBy { it.entry.key }
+        val rows = parsed.map { (t, sms, key) -> LedgerRow(t, sms.rawId, sms.receivedAt, classified.getValue(key)) }
         return LedgerSnapshot(
             rows = rows.sortedWith(compareByDescending<LedgerRow> { it.txn.date }.thenByDescending { it.receivedAt }),
             unrecognised = unrecognised.sortedByDescending { it.receivedAt },
             ignoredCount = ignored,
             duplicateCount = duplicates,
+            categories = categories,
+            notes = notes,
+            rules = rules,
+            splits = splits,
+            settlements = settlements,
         )
-    }
-
-    /** Money in and out for one month, leaving out card bill payments (they are transfers). */
-    fun monthTotals(rows: List<LedgerRow>, year: Int, month: Int): Pair<Long, Long> {
-        val inMonth = rows.filter { it.txn.date.year == year && it.txn.date.monthValue == month && !it.txn.isCardBillPayment }
-        val out = inMonth.filter { it.txn.direction == Direction.DEBIT }.sumOf { it.txn.amountPaise }
-        val inn = inMonth.filter { it.txn.direction == Direction.CREDIT }.sumOf { it.txn.amountPaise }
-        return out to inn
     }
 }

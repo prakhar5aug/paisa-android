@@ -1,0 +1,176 @@
+package app.paisa.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import app.paisa.budget.CategoryDef
+import app.paisa.budget.RowNote
+import app.paisa.budget.RowOverride
+import app.paisa.budget.Settlement
+import app.paisa.budget.Share
+import java.util.UUID
+
+/** The user's own choices: row notes, payee rules, categories from the Sheet, sync state, settings. */
+class PlanStore private constructor(private val paisa: PaisaDb) {
+
+    private val db get() = paisa.db
+
+    // ---------- row notes ----------
+
+    fun notes(): Map<String, RowNote> = db.query("SELECT dedupe_key, category, override FROM txn_note").use { c ->
+        buildMap {
+            while (c.moveToNext()) {
+                put(c.getString(0), RowNote(
+                    category = if (c.isNull(1)) null else c.getString(1),
+                    override = if (c.isNull(2)) null else runCatching { RowOverride.valueOf(c.getString(2)) }.getOrNull(),
+                ))
+            }
+        }
+    }
+
+    fun setNote(key: String, note: RowNote) {
+        if (note.category == null && note.override == null) {
+            db.delete("txn_note", "dedupe_key = ?", arrayOf(key))
+            return
+        }
+        db.insert("txn_note", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
+            put("dedupe_key", key)
+            put("category", note.category)
+            put("override", note.override?.name)
+        })
+    }
+
+    // ---------- payee rules ----------
+
+    fun rules(): Map<String, String> = db.query("SELECT payee, category FROM category_rule ORDER BY payee").use { c ->
+        buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) }
+    }
+
+    fun setRule(payee: String, category: String?) {
+        if (category == null) db.delete("category_rule", "payee = ?", arrayOf(payee))
+        else db.insert("category_rule", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
+            put("payee", payee); put("category", category)
+        })
+    }
+
+    // ---------- categories (from the Sheet) ----------
+
+    fun categories(): List<CategoryDef> =
+        db.query("SELECT name, paid_from FROM category ORDER BY position, rowid").use { c ->
+            buildList { while (c.moveToNext()) add(CategoryDef(c.getString(0), c.getString(1))) }
+        }
+
+    /** Replaces the list with what the Sheet holds now. An empty list from the Sheet keeps the old one. */
+    fun setCategories(list: List<CategoryDef>) {
+        if (list.isEmpty()) return
+        db.beginTransaction()
+        try {
+            db.delete("category", null, null)
+            list.distinctBy { it.name.lowercase() }.forEachIndexed { i, c ->
+                db.insert("category", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
+                    put("name", c.name.trim()); put("paid_from", c.paidFrom.trim()); put("position", i)
+                })
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    // ---------- splits ----------
+
+    fun splits(): Map<String, List<Share>> =
+        db.query("SELECT dedupe_key, person, paise FROM split_share ORDER BY rowid").use { c ->
+            val m = LinkedHashMap<String, MutableList<Share>>()
+            while (c.moveToNext()) m.getOrPut(c.getString(0)) { ArrayList() } += Share(c.getString(1), c.getLong(2))
+            m
+        }
+
+    /** Replaces a spend's split; an empty list removes it (and its repayment links). */
+    fun setSplit(key: String, shares: List<Share>) {
+        db.beginTransaction()
+        try {
+            db.delete("split_share", "dedupe_key = ?", arrayOf(key))
+            shares.filter { it.person.isNotBlank() && it.paise > 0 }.distinctBy { it.person.trim().lowercase() }.forEach { s ->
+                db.insert("split_share", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
+                    put("dedupe_key", key); put("person", s.person.trim()); put("paise", s.paise)
+                })
+            }
+            val people = shares.map { it.person.trim() }
+            db.query("SELECT credit_key, person FROM settlement WHERE debit_key = ?", arrayOf(key)).use { c ->
+                val stale = ArrayList<String>()
+                while (c.moveToNext()) if (c.getString(1) !in people) stale += c.getString(0)
+                stale.forEach { db.delete("settlement", "credit_key = ?", arrayOf(it)) }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun settlements(): Map<String, Settlement> = db.query("SELECT credit_key, debit_key, person FROM settlement").use { c ->
+        buildMap { while (c.moveToNext()) put(c.getString(0), Settlement(c.getString(1), c.getString(2))) }
+    }
+
+    fun setSettlement(creditKey: String, settlement: Settlement?) {
+        if (settlement == null) db.delete("settlement", "credit_key = ?", arrayOf(creditKey))
+        else db.insert("settlement", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
+            put("credit_key", creditKey); put("debit_key", settlement.debitKey); put("person", settlement.person)
+        })
+    }
+
+    // ---------- sync state ----------
+
+    /** Category last sent to the Sheet, by dedupe key. */
+    fun synced(): Map<String, String> = db.query("SELECT dedupe_key, category FROM sync_state").use { c ->
+        buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) }
+    }
+
+    /** Saves notes from the Sheet and the new sync state in one go. */
+    fun applySync(notes: Map<String, RowNote>, sent: Map<String, String>, removed: List<String>) {
+        db.beginTransaction()
+        try {
+            notes.forEach { (k, n) -> setNote(k, n) }
+            sent.forEach { (k, v) ->
+                db.insert("sync_state", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply { put("dedupe_key", k); put("category", v) })
+            }
+            removed.forEach { db.delete("sync_state", "dedupe_key = ?", arrayOf(it)) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    // ---------- settings ----------
+
+    fun setting(key: String): String? =
+        db.query("SELECT value FROM setting WHERE key = ?", arrayOf(key)).use { if (it.moveToFirst()) it.getString(0) else null }
+
+    fun setSetting(key: String, value: String) {
+        db.insert("setting", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply { put("key", key); put("value", value) })
+    }
+
+    /** First date sent to the Sheet, or null for everything. */
+    fun syncFrom(): java.time.LocalDate? = setting(SYNC_FROM)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+
+    fun clearSetting(key: String) {
+        db.delete("setting", "key = ?", arrayOf(key))
+    }
+
+    /** Forgets what was sent, so the next sync starts afresh. */
+    fun clearSyncState() {
+        db.delete("sync_state", null, null)
+    }
+
+    /** Secret shared with the Sheet's sync script; made once per install. */
+    fun syncKey(): String = setting(SYNC_KEY) ?: UUID.randomUUID().toString().replace("-", "").also { setSetting(SYNC_KEY, it) }
+
+    companion object {
+        const val SYNC_URL = "sync_url"
+        const val SYNC_KEY = "sync_key"
+        const val LAST_SYNC = "last_sync"
+        const val SYNC_FROM = "sync_from"
+
+        fun get(context: Context): PlanStore = PlanStore(PaisaDb.get(context))
+    }
+}
