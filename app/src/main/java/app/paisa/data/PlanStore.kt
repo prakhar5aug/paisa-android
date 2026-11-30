@@ -106,6 +106,18 @@ class PlanStore private constructor(private val paisa: PaisaDb) {
         db.insert("setting", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply { put("key", key); put("value", value) })
     }
 
+    /** First date sent to the Sheet, or null for everything. */
+    fun syncFrom(): java.time.LocalDate? = setting(SYNC_FROM)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+
+    fun clearSetting(key: String) {
+        db.delete("setting", "key = ?", arrayOf(key))
+    }
+
+    /** Forgets what was sent, so the next sync starts afresh. */
+    fun clearSyncState() {
+        db.delete("sync_state", null, null)
+    }
+
     /** Secret shared with the Sheet's sync script; made once per install. */
     fun syncKey(): String = setting(SYNC_KEY) ?: UUID.randomUUID().toString().replace("-", "").also { setSetting(SYNC_KEY, it) }
 
@@ -113,6 +125,7 @@ class PlanStore private constructor(private val paisa: PaisaDb) {
         const val SYNC_URL = "sync_url"
         const val SYNC_KEY = "sync_key"
         const val LAST_SYNC = "last_sync"
+        const val SYNC_FROM = "sync_from"
 
         fun get(context: Context): PlanStore = PlanStore(PaisaDb.get(context))
     }

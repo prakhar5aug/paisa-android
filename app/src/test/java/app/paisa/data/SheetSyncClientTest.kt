@@ -66,6 +66,29 @@ class SheetSyncClientTest {
         assertEquals(2, p.categories().size)
     }
 
+    @Test fun startAgainRemovesPhoneRowsThenResendsFromStartDate() {
+        val store = SmsStore.get(ctx)
+        store.insert("AD-HDFCBK-S", "Spent Rs.378 On HDFC Bank Card 4321 At Swiggy On 2026-10-04:20:57:43.Not You?", 1L)
+        store.insert("AD-HDFCBK-S", "Spent Rs.215 On HDFC Bank Card 4321 At Zepto On 2026-11-04:20:57:43.Not You?", 2L)
+        val p = PlanStore.get(ctx)
+        p.setSetting(PlanStore.SYNC_URL, url)
+        val ok = """{"ok":true,"added":0,"updated":0,"removed":0,"changed":{},"categories":[]}"""
+        SheetSyncClient.run(ctx) { _, _ -> ok }
+        assertEquals(2, p.synced().size)
+
+        p.setSetting(PlanStore.SYNC_FROM, "2026-11-01")
+        val calls = ArrayList<JSONObject>()
+        SheetSyncClient.startAgain(ctx) { _, body -> calls += JSONObject(body); ok }
+        assertEquals(2, calls.size)
+        assertEquals(2, calls[0].getJSONArray("remove").length())
+        assertEquals(0, calls[0].getJSONArray("rows").length())
+        val rows = calls[1].getJSONArray("rows")
+        assertEquals(1, rows.length())
+        assertEquals("Zepto", rows.getJSONObject(0).getString("description"))
+        assertTrue(rows.getJSONObject(0).isNull("prev"))
+        assertEquals(1, p.synced().size)
+    }
+
     @Test fun wrongKeyExplainsWhatToDo() {
         PlanStore.get(ctx).setSetting(PlanStore.SYNC_URL, url)
         val e = runCatching { SheetSyncClient.run(ctx) { _, _ -> """{"ok":false,"error":"wrong key"}""" } }.exceptionOrNull()

@@ -22,13 +22,47 @@ object SheetSyncClient {
 
     class SyncError(message: String) : Exception(message)
 
-    fun run(context: Context, post: (String, String) -> String = ::httpPost): Result {
+    /**
+     * Start again: removes every row this phone put in the Sheet's Spends tab, forgets what was sent,
+     * then syncs afresh from the start date. Rows typed into the Sheet by hand are not touched.
+     */
+    fun startAgain(context: Context, post: (String, String) -> String = ::httpPost): Result {
         val plan = PlanStore.get(context)
+        val url = linkOrThrow(plan)
+        val synced = plan.synced().keys.sorted()
+        if (synced.isNotEmpty()) {
+            val body = JSONObject().apply {
+                put("key", plan.syncKey()); put("rows", JSONArray()); put("remove", JSONArray(synced))
+            }
+            check(runCatching { JSONObject(post(url, body.toString())) }.getOrElse { throw SyncError("The sheet didn't answer properly. Check the link.") })
+        }
+        plan.clearSyncState()
+        return run(context, post)
+    }
+
+    private fun linkOrThrow(plan: PlanStore): String {
         val url = plan.setting(PlanStore.SYNC_URL)?.trim().orEmpty()
         if (!url.startsWith("https://script.google.com/")) throw SyncError("Add your sheet's sync link in Settings first.")
+        return url
+    }
+
+    private fun check(res: JSONObject) {
+        if (!res.optBoolean("ok")) {
+            throw SyncError(
+                when (res.optString("error")) {
+                    "wrong key" -> "The sheet's script has a different key. Copy the script again from Settings and redeploy it."
+                    else -> "The sheet said: ${res.optString("error", "unknown error")}"
+                },
+            )
+        }
+    }
+
+    fun run(context: Context, post: (String, String) -> String = ::httpPost): Result {
+        val plan = PlanStore.get(context)
+        val url = linkOrThrow(plan)
         val snap = Ledger.build(context)
         val classified = snap.rows.map { it.c }
-        val out = SheetSync.outgoing(classified, plan.synced())
+        val out = SheetSync.outgoing(classified, plan.synced(), plan.syncFrom())
 
         val body = JSONObject().apply {
             put("key", plan.syncKey())
@@ -50,14 +84,7 @@ object SheetSyncClient {
         }
         val res = runCatching { JSONObject(post(url, body.toString())) }
             .getOrElse { throw SyncError("The sheet didn't answer properly. Check the link, and that the script is deployed for Anyone.") }
-        if (!res.optBoolean("ok")) {
-            throw SyncError(
-                when (res.optString("error")) {
-                    "wrong key" -> "The sheet's script has a different key. Copy the script again from Settings and redeploy it."
-                    else -> "The sheet said: ${res.optString("error", "unknown error")}"
-                },
-            )
-        }
+        check(res)
         val changed = HashMap<String, String>()
         res.optJSONObject("changed")?.let { o -> o.keys().forEach { k -> changed[k] = o.optString(k) } }
         val cats = ArrayList<CategoryDef>()

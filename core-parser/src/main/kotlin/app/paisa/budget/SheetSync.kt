@@ -1,6 +1,7 @@
 package app.paisa.budget
 
 import app.paisa.parser.Direction
+import java.time.LocalDate
 
 /**
  * What the app sends to the Google Sheet's Spends tab and how category edits made in the Sheet come
@@ -30,11 +31,16 @@ object SheetSync {
 
     data class Outgoing(val rows: List<OutRow>, val remove: List<String>)
 
-    fun outgoing(rows: List<Classified>, synced: Map<String, String>): Outgoing {
+    /**
+     * Rows to send. Rows dated before [from] are not sent; ones already in the Sheet from an earlier,
+     * wider sync stay there untouched.
+     */
+    fun outgoing(rows: List<Classified>, synced: Map<String, String>, from: LocalDate? = null): Outgoing {
         val out = ArrayList<OutRow>()
         val keep = HashSet<String>()
         for (c in rows) {
             val t = c.txn
+            if (from != null && t.date < from) { keep += c.entry.key; continue }
             val category = when {
                 c.kind == RowKind.SPEND -> c.category ?: ""
                 c.kind == RowKind.TRANSFER && t.direction == Direction.DEBIT -> Categories.TRANSFER

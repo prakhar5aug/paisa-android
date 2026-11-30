@@ -11,7 +11,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -37,6 +42,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -51,11 +58,16 @@ fun SettingsScreen() {
     var savedUrl by remember { mutableStateOf("") }
     var lastSync by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
+    var syncFrom by remember { mutableStateOf<LocalDate?>(null) }
+    var pickFrom by remember { mutableStateOf(false) }
+    var confirmRestart by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
     LaunchedEffect(bump) {
         withContext(Dispatchers.IO) {
             val p = PlanStore.get(context)
             savedUrl = p.setting(PlanStore.SYNC_URL).orEmpty()
             lastSync = p.setting(PlanStore.LAST_SYNC)
+            syncFrom = p.syncFrom()
         }
         if (url.isEmpty()) url = savedUrl
     }
@@ -116,6 +128,20 @@ fun SettingsScreen() {
                     modifier = Modifier.padding(start = 12.dp),
                 )
             }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("Sync from: " + (syncFrom?.format(DateTimeFormatter.ofPattern("d MMM yyyy", IN)) ?: "all dates"), style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Older rows are not sent. Each sync writes only what is new or changed since the last one.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = { pickFrom = true }) { Text("Change") }
+            }
+            OutlinedButton(enabled = savedUrl.isNotEmpty() && !busy, onClick = { confirmRestart = true }, modifier = Modifier.padding(top = 4.dp)) {
+                Text(if (busy) "Starting again…" else "Start sync again")
+            }
             note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
 
             Text("Categories", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
@@ -156,6 +182,59 @@ fun SettingsScreen() {
             )
         }
     }
+    if (pickFrom) {
+        SyncFromDialog(syncFrom, onDismiss = { pickFrom = false }) { d ->
+            pickFrom = false
+            io { if (d == null) it.clearSetting(PlanStore.SYNC_FROM) else it.setSetting(PlanStore.SYNC_FROM, d.toString()) }
+        }
+    }
+    if (confirmRestart) {
+        AlertDialog(
+            onDismissRequest = { confirmRestart = false },
+            title = { Text("Start sync again?") },
+            text = {
+                Text(
+                    "This removes every row this phone added to the sheet's Spends tab, then sends them again from " +
+                        (syncFrom?.format(DateTimeFormatter.ofPattern("d MMM yyyy", IN)) ?: "the first SMS") +
+                        ". Category changes you made in the sheet for those rows are lost; the ones made in the app stay. " +
+                        "Rows you typed into the sheet yourself are not touched.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRestart = false
+                    busy = true
+                    scope.launch {
+                        val r = withContext(Dispatchers.IO) { runCatching { SheetSyncClient.startAgain(context) } }
+                        note = r.fold({ "Started again: ${it.added} rows sent." }, { it.message ?: "Could not start again." })
+                        busy = false
+                        bump++
+                    }
+                }) { Text("Start again") }
+            },
+            dismissButton = { TextButton(onClick = { confirmRestart = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SyncFromDialog(current: LocalDate?, onDismiss: () -> Unit, onPick: (LocalDate?) -> Unit) {
+    val state = rememberDatePickerState(initialSelectedDateMillis = current?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli())
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(enabled = state.selectedDateMillis != null, onClick = {
+                onPick(Instant.ofEpochMilli(state.selectedDateMillis!!).atZone(ZoneOffset.UTC).toLocalDate())
+            }) { Text("Use this date") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { onPick(null) }) { Text("All dates") }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    ) { DatePicker(state = state) }
 }
 
 private fun copy(context: Context, text: String) {

@@ -34,6 +34,12 @@ class SheetSyncTest {
         assertEquals(listOf("gone"), o.remove)
     }
 
+    @Test fun startDateLimitsWhatIsSentButKeepsOlderSheetRows() {
+        val o = SheetSync.outgoing(classify(), mapOf(swiggy.key to "Food"), from = LocalDate.of(2026, 11, 1))
+        assertEquals(setOf(out.key, refund.key), o.rows.map { it.key }.toSet())
+        assertEquals(emptyList<String>(), o.remove)
+    }
+
     @Test fun sheetEditsBecomeRowNotes() {
         val c = classify()
         val notes = SheetSync.incoming(mapOf(swiggy.key to "Groceries", out.key to "Luxury/Travel", refund.key to "Transfer", "unknown" to "X"), c, emptyMap())
