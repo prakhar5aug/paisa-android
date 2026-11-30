@@ -56,8 +56,8 @@ class PlanStore private constructor(private val paisa: PaisaDb) {
     // ---------- categories (from the Sheet) ----------
 
     fun categories(): List<CategoryDef> =
-        db.query("SELECT name, paid_from FROM category ORDER BY position, rowid").use { c ->
-            buildList { while (c.moveToNext()) add(CategoryDef(c.getString(0), c.getString(1))) }
+        db.query("SELECT name, paid_from, major FROM category ORDER BY position, rowid").use { c ->
+            buildList { while (c.moveToNext()) add(CategoryDef(c.getString(0), c.getString(1), c.getString(2))) }
         }
 
     /** Replaces the list with what the Sheet holds now. An empty list from the Sheet keeps the old one. */
@@ -66,9 +66,9 @@ class PlanStore private constructor(private val paisa: PaisaDb) {
         db.beginTransaction()
         try {
             db.delete("category", null, null)
-            list.distinctBy { it.name.lowercase() }.forEachIndexed { i, c ->
+            list.distinctBy { it.major.trim().lowercase() + "|" + it.name.trim().lowercase() }.forEachIndexed { i, c ->
                 db.insert("category", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
-                    put("name", c.name.trim()); put("paid_from", c.paidFrom.trim()); put("position", i)
+                    put("name", c.name.trim()); put("major", c.major.trim()); put("paid_from", c.paidFrom.trim()); put("position", i)
                 })
             }
             db.setTransactionSuccessful()
@@ -153,6 +153,9 @@ class PlanStore private constructor(private val paisa: PaisaDb) {
     /** First date sent to the Sheet, or null for everything. */
     fun syncFrom(): java.time.LocalDate? = setting(SYNC_FROM)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
 
+    /** UPI payments to people up to this amount are suggested as Everyday UPI (default ₹300). */
+    fun smallUpiPaise(): Long = setting(SMALL_UPI)?.toLongOrNull() ?: app.paisa.budget.Classifier.DEFAULT_SMALL_UPI_PAISE
+
     fun clearSetting(key: String) {
         db.delete("setting", "key = ?", arrayOf(key))
     }
@@ -170,6 +173,7 @@ class PlanStore private constructor(private val paisa: PaisaDb) {
         const val SYNC_KEY = "sync_key"
         const val LAST_SYNC = "last_sync"
         const val SYNC_FROM = "sync_from"
+        const val SMALL_UPI = "small_upi_paise"
 
         fun get(context: Context): PlanStore = PlanStore(PaisaDb.get(context))
     }

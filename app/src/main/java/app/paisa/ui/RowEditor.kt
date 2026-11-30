@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.paisa.CrashLog
 import app.paisa.budget.Categories
+import app.paisa.budget.CategoryTree
 import app.paisa.budget.RowKind
 import app.paisa.budget.RowNote
 import app.paisa.budget.RowOverride
@@ -82,7 +83,7 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
         if (payable.isNotEmpty()) add(Counts.PAID_BACK to "Someone paying back their share of a split")
         add(Counts.LEAVE_OUT to "Leave out")
     }
-    val categories = snap.categoryNames.map { it to it }
+    val tree = snap.tree
 
     fun save() {
         val override = when {
@@ -135,10 +136,33 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
                     }
                 }
                 if (counts == Counts.SPEND) {
+                    val major = category?.let { CategoryTree.major(it) }
                     Text("Category", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+                    if (row.c.toConfirm) {
+                        Text(
+                            "A payment to a person. " + (if (category != null) "Check the suggestion and save to confirm it." else "Pick what it was for."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        categories.forEach { (id, label) ->
-                            FilterChip(selected = category == id, onClick = { category = if (category == id) null else id }, label = { Text(label) })
+                        (tree.majors + listOfNotNull(major?.takeIf { m -> tree.majors.none { it.equals(m, true) } })).forEach { m ->
+                            FilterChip(
+                                selected = major.equals(m, ignoreCase = true),
+                                onClick = {
+                                    category = if (major.equals(m, ignoreCase = true)) null else CategoryTree.path(m, tree.minors(m).firstOrNull { it == CategoryTree.OTHER } ?: CategoryTree.OTHER)
+                                },
+                                label = { Text(m) },
+                            )
+                        }
+                    }
+                    if (major != null && tree.minors(major).isNotEmpty()) {
+                        Text("$major ›", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            tree.minors(major).forEach { mi ->
+                                val path = CategoryTree.path(major, mi)
+                                FilterChip(selected = category == path, onClick = { category = path }, label = { Text(mi) })
+                            }
                         }
                     }
                     if (payee != null && category != null) {
@@ -179,7 +203,11 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
                 }
             }
         },
-        confirmButton = { TextButton(onClick = ::save, enabled = counts != Counts.PAID_BACK || payBack != null) { Text("Save") } },
+        confirmButton = {
+            TextButton(onClick = ::save, enabled = counts != Counts.PAID_BACK || payBack != null) {
+                Text(if (row.c.toConfirm && counts == Counts.SPEND && category != null) "Confirm" else "Save")
+            }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
     if (splitting) {

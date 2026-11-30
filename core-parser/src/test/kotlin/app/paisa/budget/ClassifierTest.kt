@@ -72,7 +72,7 @@ class ClassifierTest {
         val inn = e("VA-SBMIND-S", "Your account XX6666 is credited with INR 2000.00 on 30-10-2026. Info:UPI/P2P/600000000019/200000000.The Curr bal is  83977.05. SBM BANK (INDIA).")
         val r = run(zepto, inn)
         assertEquals(RowKind.SPEND, r.getValue(zepto.key).kind)
-        assertEquals("Groceries", r.getValue(zepto.key).category)
+        assertEquals("Groceries › Quick commerce", r.getValue(zepto.key).category)
     }
 
     @Test fun cardBillPaidViaCredFromEquitasPairsWithCardCredit() {
@@ -98,22 +98,22 @@ class ClassifierTest {
         val swiggy = e("AD-HDFCBK-S", "Spent Rs.378 On HDFC Bank Card 4321 At Swiggy On 2026-10-04:20:57:43.Not You?")
         val r = run(swiggy)
         assertEquals(RowKind.SPEND, r.getValue(swiggy.key).kind)
-        assertEquals("Food", r.getValue(swiggy.key).category)
+        assertEquals("Food › Food delivery", r.getValue(swiggy.key).category)
     }
 
     @Test fun accountJobGivesDefaultCategory() {
-        val sbm = e("CP-SBMIND-S", "Your account XX6666 is debited with INR 8000.00 on 2026-11-02 10:11:12 infor :UPI/P2M/600000000031/SOME RESORT PVT/. The curr bal is INR 47150.00. SBM BANK (INDIA).")
+        val sbm = e("CP-SBMIND-S", "Your account XX6666 is debited with INR 8000.00 on 2026-11-02 10:11:12 infor :UPI/P2M/600000000031/SOME KAYAK PVT/. The curr bal is INR 47150.00. SBM BANK (INDIA).")
         val r = run(sbm)
-        assertEquals("Luxury/Travel", r.getValue(sbm.key).category)
+        assertEquals("Luxury/Travel › Other", r.getValue(sbm.key).category)
         val nach = e("AD-SBIINB-S", "Dear Customer, Your A/C XXXXX7777 has a debit by NACH of Rs 25,000.00 on 05/11/26. Avl Bal Rs 30,000.00.-SBI")
-        assertEquals("MF", run(nach).getValue(nach.key).category)
+        assertEquals("Investments › Other", run(nach).getValue(nach.key).category)
     }
 
     @Test fun userRuleAndRowNoteWin() {
         val swiggy = e("AD-HDFCBK-S", "Spent Rs.378 On HDFC Bank Card 4321 At Swiggy On 2026-10-04:20:57:43.Not You?")
-        assertEquals("Groceries", run(swiggy, rules = mapOf("SWIGGY" to "Groceries")).getValue(swiggy.key).category)
+        assertEquals("Groceries › Other", run(swiggy, rules = mapOf("SWIGGY" to "Groceries")).getValue(swiggy.key).category)
         val r = run(swiggy, notes = mapOf(swiggy.key to RowNote(category = "Health")), rules = mapOf("SWIGGY" to "Groceries"))
-        assertEquals("Health", r.getValue(swiggy.key).category)
+        assertEquals("Health › Other", r.getValue(swiggy.key).category)
         assertEquals(true, r.getValue(swiggy.key).categoryByUser)
     }
 
@@ -131,7 +131,7 @@ class ClassifierTest {
         val refund = e("AD-ICICIT-S", "Orange Health refund of Rs 1,599.00 credited to your ICICI Bank Credit Card XX1234 on 08-NOV-26.")
         val c = run(refund).getValue(refund.key)
         assertEquals(RowKind.SPEND, c.kind)
-        assertEquals("Health", c.category)
+        assertEquals("Health › Lab tests", c.category)
         assertEquals(-1_599_00L, c.budgetPaise)
     }
 
@@ -145,4 +145,48 @@ class ClassifierTest {
 
     @Suppress("unused")
     private fun SmsTxn.k() = dedupeKey()
+
+    @Test fun billPaidThroughCredIsThatBill() {
+        val gas = e("CP-EQUTAS-S", "INR 950.50 debited from Equitas-4444 via UPI -Ref:600000000061 to IOCL INDANE CRED on 30-10-26.Bal INR 11,522.19.Not U?SMS BLOCK UPI to 7045030000")
+        val c = run(gas).getValue(gas.key)
+        assertEquals(RowKind.SPEND, c.kind)
+        assertEquals("Bills & Utilities › Cooking gas", c.category)
+        val sage = e("CP-EQUTAS-S", "INR 48,338.71 debited from Equitas-4444 via UPI -Ref:600000000062 to SAVESAGE SOLUTIO on 30-10-26.Bal INR 11,522.19.Not U?SMS BLOCK UPI to 7045030000")
+        assertEquals(RowKind.TRANSFER, run(sage).getValue(sage.key).kind)
+    }
+
+    @Test fun personPaymentsAreSuggestionsToConfirm() {
+        val tea = e("CP-EQUTAS-S", "INR 60.00 debited from Equitas-4444 via UPI -Ref:600000000071 to KAPIL ARORA on 30-10-26.Bal INR 11,522.19.Not U?SMS BLOCK UPI to 7045030000")
+        val big = e("CP-EQUTAS-S", "INR 1,200.00 debited from Equitas-4444 via UPI -Ref:600000000072 to UDIT KUMAR on 30-10-26.Bal INR 11,522.19.Not U?SMS BLOCK UPI to 7045030000")
+        val r = run(tea, big)
+        assertEquals("Everyday UPI › Other", r.getValue(tea.key).category)
+        assertEquals(true, r.getValue(tea.key).toConfirm)
+        assertNull(r.getValue(big.key).category)
+        assertEquals(true, r.getValue(big.key).toConfirm)
+        // A lower cut-off leaves the ₹60 blank; confirming (a row note) clears "to confirm".
+        val low = Classifier.classify(listOf(tea), emptyMap(), emptyMap(), lines, smallUpiPaise = 50_00).single()
+        assertNull(low.category)
+        val done = run(tea, notes = mapOf(tea.key to RowNote("Everyday UPI › Tea & snacks"))).getValue(tea.key)
+        assertEquals("Everyday UPI › Tea & snacks", done.category)
+        assertEquals(false, done.toConfirm)
+        // A shop is not a person.
+        val shop = e("CP-EQUTAS-S", "INR 60.00 debited from Equitas-4444 via UPI -Ref:600000000073 to RAMESH STORES on 30-10-26.Bal INR 11,522.19.Not U?SMS BLOCK UPI to 7045030000")
+        assertEquals(false, run(shop).getValue(shop.key).toConfirm)
+    }
+
+    @Test fun oldCategoriesMoveIntoTheTree() {
+        val petro = e("AD-HDFCBK-S", "Spent Rs.3500 On HDFC Bank Card 4321 At SPR PETRO On 2026-10-04:20:57:43.Not You?")
+        assertEquals("Transport › Fuel", run(petro).getValue(petro.key).category)
+        assertEquals("Transport › Fuel", run(petro, notes = mapOf(petro.key to RowNote("Utility & Fuel"))).getValue(petro.key).category)
+        val district = e("AD-HDFCBK-S", "Spent Rs.6699 On HDFC Bank Card 4321 At DISTRICT DIN On 2026-10-04:20:57:43.Not You?")
+        assertEquals("Food › Dining out", run(district).getValue(district.key).category)
+        val tree = CategoryTree.of(lines)
+        assertEquals("Transport › Fuel", tree.normalise("Fuel"))
+        assertEquals("Investments › Other", tree.normalise("MF"))
+        assertEquals("Shopping › Electronics & accessories", tree.normalise("Bills & Utilities › Electronics & accessories"))
+        assertEquals("Food › Dining out", tree.normalise("food › dining out"))
+        val seed = CategoryTree.seed(lines)
+        assertEquals("SBM", seed.single { it.path == "Luxury/Travel › Other" }.paidFrom)
+        assertEquals("HDFC", seed.single { it.path == "Loans & EMI › Other" }.paidFrom)
+    }
 }

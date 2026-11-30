@@ -25,7 +25,7 @@ class SplitsTest {
         val c = Classifier.classify(listOf(dinner), emptyMap(), emptyMap(), emptyList(), shares).single()
         assertEquals(700_00L, c.sharePaise)
         assertEquals(700_00L, c.budgetPaise)
-        assertEquals("Food", c.category)
+        assertEquals("Food › Dining out", c.category)
         val out = SheetSync.outgoing(listOf(c), emptyMap()).rows.single()
         assertEquals(700_00L, out.amountPaise)
         assertEquals("Barbeque Nation (split of ₹2,100, your share)", out.description)
@@ -69,7 +69,7 @@ class SplitsTest {
         val c = r.getValue(refund.key)
         assertEquals(RowKind.SPEND, c.kind)
         assertEquals("Refund", c.reason)
-        assertEquals("Groceries", c.category)
+        assertEquals("Groceries › Other", c.category)
         assertEquals(-1_499_00L, c.budgetPaise)
     }
 
@@ -77,6 +77,7 @@ class SplitsTest {
         val refund = e("CP-EQUTAS-S", "INR 250.00 credited via UPI to Equitas A/c 4444 -Ref:600000000082 on 20-11-26 from FLIPKART INTERNET.")
         val c = Classifier.classify(listOf(refund), emptyMap(), emptyMap(), emptyList()).single()
         assertEquals(RowKind.SPEND, c.kind)
-        assertNull(c.category)
+        // No earlier purchase: Flipkart's own keyword gives the category.
+        assertEquals("Shopping › Online shopping", c.category)
     }
 }
