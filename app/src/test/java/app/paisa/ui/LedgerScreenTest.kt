@@ -120,6 +120,50 @@ class LedgerScreenTest {
         assertEquals("Food › Dining out", PlanStore.get(ctx).notes().values.mapNotNull { it.category }.first { it.startsWith("Food") })
     }
 
+    @Test fun passThroughCreditLinksItsOnwardPayment() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(ctx).grantPermissions(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
+        val store = SmsStore.get(ctx)
+        val now = System.currentTimeMillis()
+        store.insert("CP-EQUTAS-S", "INR 5,000.00 credited via UPI to Equitas A/c 4444 -Ref:600000000081 on 03-11-26 from RAHUL KUMAR S. Avl Bal is INR 12,242.19.", now)
+        store.insert("AD-HDFCBK-S", "Spent Rs.4950 On HDFC Bank Card 4321 At MAKEMYTRIP On 2026-11-05:20:57:43.Not You?", now + 1)
+        compose.setContent { LedgerScreen() }
+        showAllDates()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("RAHUL KUMAR S").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("RAHUL KUMAR S").performClick()
+        compose.onNodeWithText("Money I'm passing on to someone else").performClick()
+        compose.onNodeWithText("−₹4,950 · MAKEMYTRIP · 5 Nov", substring = true).performScrollTo().performClick()
+        compose.onNodeWithText("Save").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Holding for others (₹50)").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Pass-through · Passed on, from RAHUL KUMAR S").assertExists()
+        compose.onNodeWithText("₹0 spent").assertExists()
+    }
+
+    @Test fun linkWithMarksAPaidForSomeoneSpend() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(ctx).grantPermissions(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
+        val store = SmsStore.get(ctx)
+        val now = System.currentTimeMillis()
+        store.insert("AD-HDFCBK-S", "Spent Rs.2000 On HDFC Bank Card 4321 At Swiggy On 2026-08-04:20:57:43.Not You?", now)
+        store.insert("CP-EQUTAS-S", "INR 1,500.00 credited via UPI to Equitas A/c 4444 -Ref:600000000091 on 20-09-26 from AMIT V. Avl Bal is INR 12,242.19.", now + 1)
+        compose.setContent { LedgerScreen() }
+        showAllDates()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Swiggy").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Swiggy").performClick()
+        compose.onNodeWithText("Link with…").performScrollTo().performClick()
+        compose.onNodeWithText("Paid for someone").performClick()
+        compose.onNodeWithText("+₹1,500 · AMIT V", substring = true).performClick()
+        compose.onNodeWithText("Link").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Owed to you (₹500)").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Paid for others").assertExists()
+        // The rest won't come back: close it and the ₹500 becomes the user's own spend.
+        compose.onNodeWithText("Owed to you (₹500)").performClick()
+        compose.onNodeWithText("₹500 left · 30+ days").assertExists()
+        compose.onNodeWithText("Close", substring = true).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Owed to you (₹0)").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Closed").assertExists()
+    }
+
     private fun showAllDates() {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("This month ▾").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("This month ▾").performClick()

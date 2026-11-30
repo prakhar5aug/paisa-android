@@ -18,8 +18,10 @@ data class Owed(
     val paidPaise: Long,
     /** Keys of the credits linked as repayments. */
     val paidBy: List<String>,
+    /** Closed short by the user: this much will not come back and counts as the user's own spend. */
+    val writtenOffPaise: Long = 0,
 ) {
-    val leftPaise: Long get() = sharePaise - paidPaise
+    val leftPaise: Long get() = (sharePaise - paidPaise - writtenOffPaise).coerceAtLeast(0)
 }
 
 /** A credit that looks like someone paying back their share. */
@@ -43,14 +45,20 @@ object Splits {
         return people.map { Share(it, each) }
     }
 
-    fun owed(rows: List<Classified>, splits: Map<String, List<Share>>, settlements: Map<String, Settlement>): List<Owed> {
+    fun owed(
+        rows: List<Classified>,
+        splits: Map<String, List<Share>>,
+        settlements: Map<String, Settlement>,
+        writeoffs: Map<Settlement, Long> = emptyMap(),
+    ): List<Owed> {
         val byKey = rows.associateBy { it.entry.key }
         val paid = settlements.entries.groupBy({ it.value }, { it.key })
         return splits.flatMap { (debitKey, shares) ->
             if (debitKey !in byKey) return@flatMap emptyList()
             shares.map { s ->
                 val credits = paid[Settlement(debitKey, s.person)].orEmpty().filter { it in byKey }
-                Owed(debitKey, s.person, s.paise, credits.sumOf { byKey.getValue(it).txn.amountPaise }, credits)
+                Owed(debitKey, s.person, s.paise, credits.sumOf { byKey.getValue(it).txn.amountPaise }, credits,
+                    writeoffs[Settlement(debitKey, s.person)] ?: 0)
             }
         }
     }

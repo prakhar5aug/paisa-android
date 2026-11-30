@@ -21,6 +21,8 @@ enum class RowKind {
     IGNORED,
     /** Someone paying back their share of a split spend. Neither spending nor money in. */
     SETTLEMENT,
+    /** Money received for someone else and passed on: neither side is spending or money in. */
+    PASS_THROUGH,
 }
 
 data class Classified(
@@ -40,6 +42,10 @@ data class Classified(
     val sharePaise: Long? = null,
     /** A payment to a person whose category is only a suggestion until the user confirms it. */
     val toConfirm: Boolean = false,
+    /** Paid in full for other people: the user's own share is ₹0 (plus anything closed short). */
+    val forOthers: Boolean = false,
+    /** Shared by a pass-through credit and its onward debits. */
+    val linkId: String? = null,
 ) {
     val txn: SmsTxn get() = entry.txn
 
@@ -76,8 +82,13 @@ object Classifier {
         settlements: Map<String, Settlement> = emptyMap(),
         /** UPI payments to people up to this amount are suggested as Everyday UPI. */
         smallUpiPaise: Long = DEFAULT_SMALL_UPI_PAISE,
+        passLinks: List<PassLink> = emptyList(),
+        writeoffs: Map<Settlement, Long> = emptyMap(),
     ): List<Classified> {
-        val pairs = matchTransfers(entries, notes, settlements.keys)
+        val passKeys = passLinks.flatMap { listOf(it.creditKey, it.debitKey) }.toSet() +
+            notes.filterValues { it.override == RowOverride.PASS_THROUGH }.keys
+        val byKey = entries.associateBy { it.key }
+        val pairs = matchTransfers(entries, notes, settlements.keys + passKeys)
         val tree = CategoryTree.of(categories)
         val defaults = Categories.accountDefaults(tree.defs)
         val first = entries.map { e ->
@@ -87,6 +98,7 @@ object Classifier {
             val settled = settlements[e.key]
             val (kind, reason) = when {
                 note?.override == RowOverride.IGNORE -> RowKind.IGNORED to "Left out by you"
+                e.key in passKeys -> RowKind.PASS_THROUGH to passReason(e, passLinks, byKey)
                 settled != null && t.direction == Direction.CREDIT -> RowKind.SETTLEMENT to "Paid back by ${settled.person}"
                 note?.override == RowOverride.TRANSFER -> RowKind.TRANSFER to (pair?.second ?: "Marked as transfer by you")
                 note?.override == RowOverride.SPEND -> RowKind.SPEND to null
@@ -116,17 +128,37 @@ object Classifier {
                     else -> Categories.accountDefault(t, defaults)
                 }
             }
-            val share = if (kind == RowKind.SPEND && t.direction == Direction.DEBIT) splits[e.key]?.takeIf { it.isNotEmpty() }
-                ?.let { Splits.myShare(t.amountPaise, it) } else null
-            Classified(e, kind, if (kind == RowKind.SPEND) category else null,
+            val shares = if (kind == RowKind.SPEND && t.direction == Direction.DEBIT) splits[e.key]?.takeIf { it.isNotEmpty() } else null
+            val mine = shares?.let { Splits.myShare(t.amountPaise, it) }
+            val forOthers = mine != null && mine <= 0
+            val closedShort = shares?.sumOf { writeoffs[Settlement(e.key, it.person)] ?: 0 } ?: 0
+            val share = mine?.let { it.coerceAtLeast(0) + closedShort }
+            // Paid for others: whatever does not come back is the user's own gift.
+            val cat = if (forOthers && !byUser) tree.resolve("People & Giving", "Gifts & occasions") else category
+            val linkId = if (kind == RowKind.PASS_THROUGH) {
+                if (t.direction == Direction.CREDIT) PassThrough.linkId(e.key)
+                else passLinks.firstOrNull { it.debitKey == e.key }?.let { PassThrough.linkId(it.creditKey) }
+            } else null
+            Classified(e, kind, if (kind == RowKind.SPEND) cat else null,
                 if (kind == RowKind.TRANSFER) pair?.first else null, if (kind == RowKind.TRANSFER) pair?.third else null,
-                reason, byUser, share, toConfirm)
+                reason, byUser, share, toConfirm && !forOthers, forOthers, linkId)
         }
         // Second pass: a refund takes the category of the purchase it reverses, unless the user chose one.
         return first.map { c ->
             if (c.kind == RowKind.SPEND && !c.categoryByUser && c.txn.direction == Direction.CREDIT) {
                 Splits.purchaseCategory(c, first)?.let { c.copy(category = it) } ?: c
             } else c
+        }
+    }
+
+    private fun passReason(e: Entry, links: List<PassLink>, byKey: Map<String, Entry>): String {
+        fun who(k: String) = byKey[k]?.txn?.counterparty ?: "someone"
+        return if (e.txn.direction == Direction.CREDIT) {
+            val out = links.filter { it.creditKey == e.key }.map { who(it.debitKey) }
+            if (out.isEmpty()) "Holding for others" else "Passed on to " + out.joinToString(", ")
+        } else {
+            val from = links.filter { it.debitKey == e.key }.map { who(it.creditKey) }
+            if (from.isEmpty()) "Passed on" else "Passed on, from " + from.joinToString(", ")
         }
     }
 

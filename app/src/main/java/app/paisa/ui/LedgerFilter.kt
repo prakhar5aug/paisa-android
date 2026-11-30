@@ -78,6 +78,10 @@ sealed interface CategoryFilter {
         override val label = "Split with others"
         override fun matches(r: LedgerRow) = r.c.kind == RowKind.SPEND && r.c.sharePaise != null
     }
+    data object Passed : CategoryFilter {
+        override val label = "Pass-through"
+        override fun matches(r: LedgerRow) = r.c.kind == RowKind.PASS_THROUGH || r.c.forOthers
+    }
     data object PaidBack : CategoryFilter {
         override val label = "Paid back"
         override fun matches(r: LedgerRow) = r.c.kind == RowKind.SETTLEMENT
@@ -100,7 +104,7 @@ sealed interface CategoryFilter {
     }
 
     companion object {
-        val fixed: List<CategoryFilter> = listOf(Any, Needs, ToConfirm, Spends, Split, Transfers, MoneyIn, PaidBack, LeftOut)
+        val fixed: List<CategoryFilter> = listOf(Any, Needs, ToConfirm, Spends, Split, Transfers, MoneyIn, PaidBack, Passed, LeftOut)
     }
 }
 

@@ -6,7 +6,11 @@ import app.paisa.budget.CategoryDef
 import app.paisa.budget.Classified
 import app.paisa.budget.Classifier
 import app.paisa.budget.Entry
+import app.paisa.budget.Holding
 import app.paisa.budget.Owed
+import app.paisa.budget.PassLink
+import app.paisa.budget.PassSuggestion
+import app.paisa.budget.PassThrough
 import app.paisa.budget.RowNote
 import app.paisa.budget.Settlement
 import app.paisa.budget.Share
@@ -36,9 +40,14 @@ data class LedgerSnapshot(
     val rules: Map<String, String> = emptyMap(),
     val splits: Map<String, List<Share>> = emptyMap(),
     val settlements: Map<String, Settlement> = emptyMap(),
+    val passLinks: List<PassLink> = emptyList(),
+    val writeoffs: Map<Settlement, Long> = emptyMap(),
 ) {
     /** Who still owes what for split spends, and credits that look like repayments. */
-    val owed: List<Owed> by lazy { Splits.owed(rows.map { it.c }, splits, settlements) }
+    val owed: List<Owed> by lazy { Splits.owed(rows.map { it.c }, splits, settlements, writeoffs) }
+    /** Money received for others, and debits that look like passing it on. */
+    val holdings: List<Holding> by lazy { PassThrough.holdings(rows.map { it.c }, passLinks) }
+    val passSuggestions: List<PassSuggestion> by lazy { PassThrough.suggestions(rows.map { it.c }, passLinks, holdings) }
     val suggestions: List<Suggestion> by lazy { Splits.suggestions(rows.map { it.c }, owed) }
     fun row(key: String): LedgerRow? = rows.firstOrNull { it.key == key }
 
@@ -84,7 +93,12 @@ object Ledger {
         val rules = plan.rules()
         val splits = plan.splits()
         val settlements = plan.settlements()
-        val classified = Classifier.classify(parsed.map { Entry(it.third, it.first) }, notes, rules, categories, splits, settlements, plan.smallUpiPaise())
+        val passLinks = plan.passLinks()
+        val writeoffs = plan.writeoffs()
+        val classified = Classifier.classify(
+            parsed.map { Entry(it.third, it.first) }, notes, rules, categories, splits, settlements, plan.smallUpiPaise(),
+            passLinks, writeoffs,
+        )
             .associateBy { it.entry.key }
         val rows = parsed.map { (t, sms, key) -> LedgerRow(t, sms.rawId, sms.receivedAt, classified.getValue(key)) }
         return LedgerSnapshot(
@@ -97,6 +111,8 @@ object Ledger {
             rules = rules,
             splits = splits,
             settlements = settlements,
+            passLinks = passLinks,
+            writeoffs = writeoffs,
         )
     }
 }
