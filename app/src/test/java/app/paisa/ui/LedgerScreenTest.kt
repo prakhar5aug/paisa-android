@@ -13,6 +13,8 @@ import androidx.test.core.app.ApplicationProvider
 import app.paisa.sms.SmsStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Before
+import org.junit.Assert.assertEquals
+import app.paisa.data.PlanStore
 import org.junit.Rule
 import app.paisa.data.PaisaDb
 import org.junit.Test
@@ -45,7 +47,7 @@ class LedgerScreenTest {
         showAllDates()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Swiggy").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("HDFC card ··4321 · CARD").assertExists()
-        compose.onNodeWithText("Food").assertExists()
+        compose.onNodeWithText("Food › Food delivery").assertExists()
         compose.onNodeWithText("Couldn't read (1)").performClick()
         compose.onNodeWithText("Something new from your bank worth Rs 10 today").assertExists()
     }
@@ -62,11 +64,13 @@ class LedgerScreenTest {
         showAllDates()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Transfer · Moved to SBI ··7777").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Transfer · Moved from ICICI ··111").assertExists()
-        compose.onNodeWithText("Needs category (1)").performClick()
+        // A small UPI to a person: suggested as Everyday UPI, waiting to be confirmed.
+        compose.onNodeWithText("To confirm (1)").performClick()
+        compose.onNodeWithText("Everyday UPI › Other · to confirm").assertExists()
         compose.onNodeWithText("HAPPY Shakes").performClick()
         compose.onNodeWithText("Leave out").performClick()
         compose.onNodeWithText("Save").performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Needs category (0)").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("To confirm (0)").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test fun splitSpendAndLinkRepayment() {
@@ -86,11 +90,34 @@ class LedgerScreenTest {
         compose.onAllNodesWithText("Name").onLast().performTextInput("Asha")
         compose.onNodeWithText("Your share: ₹700 · each other person ₹700").assertExists()
         compose.onAllNodesWithText("Save").onLast().performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Food · your share ₹700").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Food › Food delivery · your share ₹700").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Owed to you (₹1,400)").performClick()
         compose.onNodeWithText("Link").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Owed to you (₹700)").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Settled").assertExists()
+    }
+
+    @Test fun confirmPersonPaymentAndPickTwoLevelCategory() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(ctx).grantPermissions(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
+        val store = SmsStore.get(ctx)
+        val now = System.currentTimeMillis()
+        store.insert("CP-EQUTAS-S", "INR 60.00 debited from Equitas-4444 via UPI -Ref:600000000071 to KAPIL ARORA on 30-10-26.Bal INR 11,522.19.Not U?SMS BLOCK UPI to 7045030000", now)
+        store.insert("CP-EQUTAS-S", "INR 1,200.00 debited from Equitas-4444 via UPI -Ref:600000000072 to UDIT KUMAR on 30-10-26.Bal INR 11,522.19.Not U?SMS BLOCK UPI to 7045030000", now + 1)
+        compose.setContent { LedgerScreen() }
+        showAllDates()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("To confirm (2)").fetchSemanticsNodes().isNotEmpty() }
+        // One tap accepts the suggestion.
+        compose.onNodeWithText("Confirm").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("To confirm (1)").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Everyday UPI › Other").assertExists()
+        // The big one has no suggestion: pick a major, then a minor.
+        compose.onNodeWithText("UDIT KUMAR").performClick()
+        compose.onNodeWithText("Food").performScrollTo().performClick()
+        compose.onNodeWithText("Dining out").performScrollTo().performClick()
+        compose.onNodeWithText("Confirm").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Food › Dining out").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("Food › Dining out", PlanStore.get(ctx).notes().values.mapNotNull { it.category }.first { it.startsWith("Food") })
     }
 
     private fun showAllDates() {

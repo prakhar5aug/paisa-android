@@ -32,6 +32,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -62,9 +65,11 @@ fun SettingsScreen() {
     var pickFrom by remember { mutableStateOf(false) }
     var confirmRestart by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var cutoff by remember { mutableStateOf("") }
     LaunchedEffect(bump) {
         withContext(Dispatchers.IO) {
             val p = PlanStore.get(context)
+            cutoff = typedRupees(p.smallUpiPaise())
             savedUrl = p.setting(PlanStore.SYNC_URL).orEmpty()
             lastSync = p.setting(PlanStore.LAST_SYNC)
             syncFrom = p.syncFrom()
@@ -87,7 +92,7 @@ fun SettingsScreen() {
             Text(
                 "Sync sends your spends and transfers, with their categories, to the Spends tab of your Paisa " +
                     "Tracker data sheet. Change a category in the sheet and the next sync brings it back here. " +
-                    "Categories you list in a Categories tab (Category, Paid from) show up here too.",
+                    "The sheet's Categories tab (Minor, Major, Paid from) is the category list; the first sync fills it with a starter list you can edit.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -144,13 +149,43 @@ fun SettingsScreen() {
             }
             note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
 
-            Text("Categories", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
-            val cats = snap?.categories.orEmpty()
+            Text("Payments to people", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
             Text(
-                if (cats.isEmpty()) "Until the first sync, the built-in names are offered: " + app.paisa.budget.Categories.builtInNames.joinToString(", ") + "."
-                else cats.joinToString("\n") { c -> c.name + (if (c.paidFrom.isNotEmpty()) " · paid from ${c.paidFrom}" else "") },
-                style = MaterialTheme.typography.bodyMedium,
+                "UPI payments to a person wait in \"To confirm\" on the Ledger. Small ones (tea, auto, a badminton share) are suggested as Everyday UPI; bigger ones are left for you to pick.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    cutoff, { cutoff = it },
+                    label = { Text("Small payment up to ₹") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    enabled = parseRupees(cutoff) != null,
+                    onClick = { val p = parseRupees(cutoff) ?: return@TextButton; io { it.setSetting(PlanStore.SMALL_UPI, p.toString()) } },
+                ) { Text("Save") }
+            }
+
+            Text("Categories", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+            val tree = snap?.tree
+            if (snap != null && snap.categories.none { it.major.isNotBlank() }) {
+                Text(
+                    "Showing the starter list. The next sync writes it to your sheet's Categories tab, where you can rename or add rows.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            tree?.majors?.forEach { m ->
+                val paid = tree.defs.filter { it.major == m && it.paidFrom.isNotEmpty() }
+                Text(m, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+                Text(
+                    tree.minors(m).joinToString(" · ") + paid.joinToString("") { "\n${it.name} paid from ${it.paidFrom}" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             Text("Category rules", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
             Text(

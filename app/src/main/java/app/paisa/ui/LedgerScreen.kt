@@ -52,7 +52,10 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.paisa.CrashLog
 import app.paisa.parser.Direction
 import app.paisa.data.SheetSyncClient
+import app.paisa.budget.CategoryTree
 import app.paisa.budget.RowKind
+import app.paisa.budget.RowNote
+import app.paisa.data.PlanStore
 import app.paisa.sms.CatchUpWorker
 import app.paisa.sms.InboxScanner
 import app.paisa.sms.Ledger
@@ -94,6 +97,20 @@ fun LedgerScreen() {
             }
             result.onSuccess { message = "Found $it new SMS in your inbox"; error = null }
                 .onFailure { CrashLog.record(context, it); error = "Scan failed: ${it.javaClass.simpleName}: ${it.message}" }
+            refresh++
+        }
+    }
+
+    /** Accepts the suggested category of a payment to a person. */
+    fun confirm(row: LedgerRow) {
+        val category = row.c.category ?: return
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val plan = PlanStore.get(context)
+                    plan.setNote(row.key, RowNote(category, plan.notes()[row.key]?.override))
+                }.onFailure { CrashLog.record(context, it) }
+            }
             refresh++
         }
     }
@@ -173,13 +190,21 @@ fun LedgerScreen() {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RangePicker(range, today) { range = it; showReview = false; showOwed = false }
-            CategoryPicker(catFilter, snap?.categoryNames.orEmpty()) { catFilter = it; showReview = false; showOwed = false }
+            CategoryPicker(catFilter, snap?.tree ?: CategoryTree.builtIn) { catFilter = it; showReview = false; showOwed = false }
             val needs = snap?.rows?.count { CategoryFilter.Needs.matches(it) } ?: 0
             FilterChip(
                 selected = catFilter == CategoryFilter.Needs,
                 onClick = { catFilter = if (catFilter == CategoryFilter.Needs) CategoryFilter.Any else CategoryFilter.Needs; showReview = false; showOwed = false },
                 label = { Text("Needs category ($needs)") },
             )
+            val toConfirm = snap?.rows?.count { CategoryFilter.ToConfirm.matches(it) } ?: 0
+            if (toConfirm > 0 || catFilter == CategoryFilter.ToConfirm) {
+                FilterChip(
+                    selected = catFilter == CategoryFilter.ToConfirm,
+                    onClick = { catFilter = if (catFilter == CategoryFilter.ToConfirm) CategoryFilter.Any else CategoryFilter.ToConfirm; showReview = false; showOwed = false },
+                    label = { Text("To confirm ($toConfirm)") },
+                )
+            }
             FilterChip(
                 selected = showReview,
                 onClick = { showReview = !showReview; showOwed = false },
@@ -216,7 +241,7 @@ fun LedgerScreen() {
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }
-            TxnList(shown) { editing = it }
+            TxnList(shown, onConfirm = { confirm(it) }) { editing = it }
         }
     }
     val e = editing
@@ -276,14 +301,36 @@ private fun RangePicker(range: DateRange, today: LocalDate, onPick: (DateRange) 
     }
 }
 
+/** Category filter: the fixed views, then the majors. Once a major is picked, a second chip narrows to one of its minors. */
 @Composable
-private fun CategoryPicker(filter: CategoryFilter, names: List<String>, onPick: (CategoryFilter) -> Unit) {
+private fun CategoryPicker(filter: CategoryFilter, tree: CategoryTree, onPick: (CategoryFilter) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    val major = when (filter) {
+        is CategoryFilter.Major -> filter.name
+        is CategoryFilter.Minor -> filter.major
+        else -> null
+    }
     Box {
-        FilterChip(selected = filter != CategoryFilter.Any, onClick = { open = true }, label = { Text(filter.label + " ▾") })
+        FilterChip(selected = filter != CategoryFilter.Any, onClick = { open = true }, label = { Text((major ?: filter.label) + " ▾") })
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            (CategoryFilter.fixed + names.map { CategoryFilter.Named(it) }).forEach { f ->
+            (CategoryFilter.fixed + tree.majors.map { CategoryFilter.Major(it) }).forEach { f ->
                 DropdownMenuItem(text = { Text(f.label) }, onClick = { open = false; onPick(f) })
+            }
+        }
+    }
+    if (major != null) {
+        var minorOpen by remember { mutableStateOf(false) }
+        Box {
+            FilterChip(
+                selected = filter is CategoryFilter.Minor,
+                onClick = { minorOpen = true },
+                label = { Text((if (filter is CategoryFilter.Minor) filter.label else "All of $major") + " ▾") },
+            )
+            DropdownMenu(expanded = minorOpen, onDismissRequest = { minorOpen = false }) {
+                DropdownMenuItem(text = { Text("All of $major") }, onClick = { minorOpen = false; onPick(CategoryFilter.Major(major)) })
+                tree.minors(major).forEach { mi ->
+                    DropdownMenuItem(text = { Text(mi) }, onClick = { minorOpen = false; onPick(CategoryFilter.Minor(CategoryTree.path(major, mi))) })
+                }
             }
         }
     }
@@ -291,7 +338,7 @@ private fun CategoryPicker(filter: CategoryFilter, names: List<String>, onPick: 
 
 
 @Composable
-private fun TxnList(rows: List<LedgerRow>, onTap: (LedgerRow) -> Unit) {
+private fun TxnList(rows: List<LedgerRow>, onConfirm: (LedgerRow) -> Unit, onTap: (LedgerRow) -> Unit) {
     LazyColumn(Modifier.fillMaxWidth()) {
         var lastDate: LocalDate? = null
         rows.forEach { row ->
@@ -307,7 +354,7 @@ private fun TxnList(rows: List<LedgerRow>, onTap: (LedgerRow) -> Unit) {
                 }
                 lastDate = d
             }
-            item(key = row.rawId) { TxnRow(row, onTap) }
+            item(key = row.rawId) { TxnRow(row, onConfirm, onTap) }
         }
     }
 }
@@ -320,13 +367,14 @@ internal fun rowTag(row: LedgerRow): String = when (row.c.kind) {
     RowKind.SETTLEMENT -> row.c.reason ?: "Paid back"
     RowKind.SPEND -> {
         (row.c.category ?: "Needs a category") +
+            (if (row.c.toConfirm) " · to confirm" else "") +
             (if (row.c.reason == "Refund") " · refund" else "") +
             (row.c.sharePaise?.let { " · your share ${rupees(it)}" } ?: "")
     }
 }
 
 @Composable
-private fun TxnRow(row: LedgerRow, onTap: (LedgerRow) -> Unit) {
+private fun TxnRow(row: LedgerRow, onConfirm: (LedgerRow) -> Unit, onTap: (LedgerRow) -> Unit) {
     val t = row.txn
     val dim = row.c.kind == RowKind.TRANSFER || row.c.kind == RowKind.IGNORED || row.c.kind == RowKind.SETTLEMENT
     Row(
@@ -350,13 +398,16 @@ private fun TxnRow(row: LedgerRow, onTap: (LedgerRow) -> Unit) {
                 tag,
                 style = MaterialTheme.typography.labelMedium,
                 color = when {
-                    row.c.kind == RowKind.SPEND && row.c.category == null -> MaterialTheme.colorScheme.error
+                    row.c.kind == RowKind.SPEND && (row.c.category == null || row.c.toConfirm) -> MaterialTheme.colorScheme.error
                     dim -> MaterialTheme.colorScheme.onSurfaceVariant
                     else -> MaterialTheme.colorScheme.primary
                 },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        if (row.c.toConfirm && row.c.category != null) {
+            TextButton(onClick = { onConfirm(row) }) { Text("Confirm") }
         }
         val credit = t.direction == Direction.CREDIT
         Text(

@@ -28,7 +28,10 @@ class SheetSyncTest {
         assertEquals(setOf(out.key, swiggy.key, refund.key), byKey.keys)
         assertEquals("Transfer", byKey.getValue(out.key).category)
         assertEquals("ICICI account ··111", byKey.getValue(out.key).account)
-        assertEquals("Food", byKey.getValue(swiggy.key).category)
+        assertEquals("Food › Food delivery", byKey.getValue(swiggy.key).category)
+        assertEquals("Food", byKey.getValue(swiggy.key).major)
+        assertEquals("Food delivery", byKey.getValue(swiggy.key).minor)
+        assertEquals(true, byKey.getValue(swiggy.key).confirmed)
         assertEquals(-1_599_00L, byKey.getValue(refund.key).amountPaise)
         assertEquals("2026-10-04", byKey.getValue(swiggy.key).date)
         assertEquals(listOf("gone"), o.remove)
@@ -50,7 +53,7 @@ class SheetSyncTest {
 
         val after = Classifier.classify(listOf(out, inn, swiggy, refund, salary), notes, emptyMap(), emptyList()).associateBy { it.entry.key }
         assertEquals(RowKind.SPEND, after.getValue(out.key).kind)
-        assertEquals("Luxury/Travel", after.getValue(out.key).category)
-        assertEquals("Groceries", after.getValue(swiggy.key).category)
+        assertEquals("Luxury/Travel › Other", after.getValue(out.key).category)
+        assertEquals("Groceries › Other", after.getValue(swiggy.key).category)
     }
 }

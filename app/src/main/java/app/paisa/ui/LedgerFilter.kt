@@ -1,5 +1,6 @@
 package app.paisa.ui
 
+import app.paisa.budget.CategoryTree
 import app.paisa.budget.RowKind
 import app.paisa.sms.LedgerRow
 import java.time.LocalDate
@@ -81,13 +82,25 @@ sealed interface CategoryFilter {
         override val label = "Paid back"
         override fun matches(r: LedgerRow) = r.c.kind == RowKind.SETTLEMENT
     }
-    data class Named(val name: String) : CategoryFilter {
+    data object ToConfirm : CategoryFilter {
+        override val label = "To confirm"
+        override fun matches(r: LedgerRow) = r.c.kind == RowKind.SPEND && r.c.toConfirm
+    }
+    /** Every row in one major, whatever its minor. */
+    data class Major(val name: String) : CategoryFilter {
         override val label get() = name
-        override fun matches(r: LedgerRow) = r.c.kind == RowKind.SPEND && r.c.category.equals(name, ignoreCase = true)
+        override fun matches(r: LedgerRow) =
+            r.c.kind == RowKind.SPEND && r.c.category?.let { CategoryTree.major(it) }.equals(name, ignoreCase = true)
+    }
+    /** One minor, given as its path ("Food › Dining out"). */
+    data class Minor(val path: String) : CategoryFilter {
+        override val label get() = CategoryTree.minor(path).ifEmpty { path }
+        val major: String get() = CategoryTree.major(path)
+        override fun matches(r: LedgerRow) = r.c.kind == RowKind.SPEND && r.c.category.equals(path, ignoreCase = true)
     }
 
     companion object {
-        val fixed: List<CategoryFilter> = listOf(Any, Needs, Spends, Split, Transfers, MoneyIn, PaidBack, LeftOut)
+        val fixed: List<CategoryFilter> = listOf(Any, Needs, ToConfirm, Spends, Split, Transfers, MoneyIn, PaidBack, LeftOut)
     }
 }
 

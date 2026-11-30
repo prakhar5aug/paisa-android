@@ -73,4 +73,19 @@ class PaisaDbTest {
         }
         assertEquals(listOf(CategoryDef("Luxury/Travel", "SBM")), PlanStore.get(ctx).categories())
     }
+
+    @Test fun categoriesFromVersion0112GainAMajorColumn() {
+        val f = ctx.getDatabasePath(PaisaDb.NAME).apply { parentFile?.mkdirs() }
+        SQLiteDatabase.openOrCreateDatabase(f, null).use { db ->
+            db.execSQL("CREATE TABLE sms_raw (raw_id TEXT PRIMARY KEY, sms_id INTEGER, sender TEXT NOT NULL, body TEXT NOT NULL, received_at INTEGER NOT NULL, parsed TEXT NOT NULL DEFAULT 'needs_review', UNIQUE(sender, body, received_at))")
+            db.execSQL("CREATE TABLE category (name TEXT PRIMARY KEY, paid_from TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL DEFAULT 0)")
+            db.execSQL("INSERT INTO category VALUES ('Loan', 'HDFC', 0)")
+            db.version = 3
+        }
+        val p = PlanStore.get(ctx)
+        assertEquals(listOf(CategoryDef("Loan", "HDFC")), p.categories())
+        // Minors may repeat across majors ("Other").
+        p.setCategories(listOf(CategoryDef("Other", "", "Food"), CategoryDef("Other", "HDFC", "Loans & EMI")))
+        assertEquals(2, p.categories().size)
+    }
 }

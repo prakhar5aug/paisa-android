@@ -2,6 +2,7 @@ package app.paisa.data
 
 import android.content.Context
 import app.paisa.budget.CategoryDef
+import app.paisa.budget.CategoryTree
 import app.paisa.budget.SheetSync
 import app.paisa.sms.Ledger
 import org.json.JSONArray
@@ -75,12 +76,23 @@ object SheetSyncClient {
                         put("description", r.description)
                         put("amount", BigDecimal.valueOf(r.amountPaise).movePointLeft(2))
                         put("category", r.category)
+                        put("minor", r.minor)
+                        put("major", r.major)
+                        put("confirmed", r.confirmed)
                         put("prev", r.prev ?: JSONObject.NULL)
                         put("pair", r.pairId ?: "")
                     })
                 }
             })
             put("remove", JSONArray(out.remove))
+            // The Categories tab has no majors yet (first sync after 0.1.12): offer the starter tree.
+            if (snap.categories.none { it.major.isNotBlank() }) {
+                put("seed", JSONArray().apply {
+                    CategoryTree.seed(snap.categories).forEach { c ->
+                        put(JSONObject().apply { put("name", c.name); put("major", c.major); put("paidFrom", c.paidFrom) })
+                    }
+                })
+            }
         }
         val res = runCatching { JSONObject(post(url, body.toString())) }
             .getOrElse { throw SyncError("The sheet didn't answer properly. Check the link, and that the script is deployed for Anyone.") }
@@ -92,7 +104,7 @@ object SheetSyncClient {
             for (i in 0 until a.length()) {
                 val o = a.optJSONObject(i) ?: continue
                 val name = o.optString("name").trim()
-                if (name.isNotEmpty()) cats += CategoryDef(name, o.optString("paidFrom").trim())
+                if (name.isNotEmpty()) cats += CategoryDef(name, o.optString("paidFrom").trim(), o.optString("major").trim())
             }
         }
         val notes = SheetSync.incoming(changed, classified, snap.notes)
@@ -139,10 +151,19 @@ object SheetSyncClient {
 const KEY = '__KEY__';
 const TAB = 'Spends';
 const BASE = ['Date', 'Account', 'Description', 'Amount', 'Category'];
-const EXTRA = ['Dedupe key', 'Source', 'Transfer pair id'];
+const EXTRA = ['Major', 'Confirmed', 'Dedupe key', 'Source', 'Transfer pair id'];
+const SEP = ' › ';
 
 function doGet() {
   return ContentService.createTextOutput('Paisa sync is set up. Use the Sync button in the app.');
+}
+
+// "Major › Minor" from the two columns, or just the one that is filled.
+function joinCat(major, minor) {
+  major = String(major || '').trim(); minor = String(minor || '').trim();
+  if (!major) return minor;
+  if (!minor || minor.toLowerCase() === major.toLowerCase()) return major;
+  return major + SEP + minor;
 }
 
 function doPost(e) {
@@ -173,14 +194,17 @@ function doPost(e) {
     (req.rows || []).forEach(r => {
       const i = at[r.k];
       const line = i == null ? new Array(head.length).fill('') : data[i].slice();
-      let cat = r.category;
+      let edited = false;
       if (i != null) {
-        const s = String(line[col['Category']] || '').trim();
-        const edited = r.prev == null ? (s !== '' && s !== r.category) : s !== r.prev;
-        if (edited) { cat = s; changed[r.k] = s; }
+        const s = joinCat(line[col['Major']], line[col['Category']]);
+        edited = r.prev == null ? (s !== '' && s !== r.category) : s !== r.prev;
+        if (edited) changed[r.k] = s;
       }
       const want = { 'Date': r.date, 'Account': r.account, 'Description': r.description, 'Amount': Number(r.amount),
-        'Category': cat, 'Dedupe key': r.k, 'Source': 'sms', 'Transfer pair id': r.pair || '' };
+        'Confirmed': r.confirmed === false ? 'No' : 'Yes', 'Dedupe key': r.k, 'Source': 'sms', 'Transfer pair id': r.pair || '' };
+      // A category edited in the sheet stays as typed; the app takes it on and sends it back tidied next time.
+      if (!edited) { want['Category'] = r.minor; want['Major'] = r.major; }
+      else if (r.confirmed === false) want['Confirmed'] = 'Yes';
       let diff = false;
       Object.keys(want).forEach(h => {
         if (fmt(line[col[h]]) !== String(want[h])) { line[col[h]] = want[h]; diff = true; }
@@ -191,28 +215,41 @@ function doPost(e) {
     if (appends.length) sh.getRange(n + 2, 1, appends.length, head.length).setValues(appends);
     const gone = (req.remove || []).map(k => at[k]).filter(i => i != null).sort((a, b) => b - a);
     gone.forEach(i => { sh.deleteRow(i + 2); removed++; });
-    return out({ ok: true, added, updated, removed, changed, categories: categories(ss, sh, col) });
+    return out({ ok: true, added, updated, removed, changed, categories: categories(ss, sh, col, req.seed) });
   } finally {
     lock.releaseLock();
   }
 }
 
-// The Categories tab (Category, Paid from) if there is one, else the categories used in Spends.
-function categories(ss, sh, col) {
-  const t = ss.getSheetByName('Categories');
+// The Categories tab: Minor, Major, Paid from. A tab without a Major column (or no tab) is replaced by
+// the starter list the app sends, keeping each old line's Paid from.
+function categories(ss, sh, col, seed) {
+  let t = ss.getSheetByName('Categories');
+  const head = t && t.getLastColumn() ? t.getRange(1, 1, 1, t.getLastColumn()).getValues()[0].map(h => String(h).trim().toLowerCase()) : [];
+  if (head.indexOf('major') < 0 && seed && seed.length) {
+    if (!t) t = ss.insertSheet('Categories');
+    t.clear();
+    const rows = [['Minor', 'Major', 'Paid from']].concat(seed.map(c => [c.name, c.major, c.paidFrom || '']));
+    t.getRange(1, 1, rows.length, 3).setValues(rows);
+    t.setFrozenRows(1);
+    return seed;
+  }
   if (t && t.getLastRow() > 1) {
-    return t.getRange(2, 1, t.getLastRow() - 1, 2).getValues()
-      .filter(r => String(r[0]).trim())
-      .map(r => ({ name: String(r[0]).trim(), paidFrom: String(r[1] || '').trim() }));
+    const mi = Math.max(head.indexOf('minor'), head.indexOf('category'), 0);
+    const ma = head.indexOf('major');
+    const pf = head.indexOf('paid from') >= 0 ? head.indexOf('paid from') : (ma >= 0 ? -1 : 1);
+    return t.getRange(2, 1, t.getLastRow() - 1, t.getLastColumn()).getValues()
+      .filter(r => String(r[mi]).trim())
+      .map(r => ({ name: String(r[mi]).trim(), major: ma >= 0 ? String(r[ma] || '').trim() : '', paidFrom: pf >= 0 ? String(r[pf] || '').trim() : '' }));
   }
   const n = sh.getLastRow() - 1;
   if (n < 1) return [];
   const seen = {};
-  sh.getRange(2, col['Category'] + 1, n, 1).getValues().forEach(r => {
-    const c = String(r[0]).trim();
-    if (c && c.toLowerCase() !== 'transfer') seen[c] = true;
+  sh.getRange(2, 1, n, sh.getLastColumn()).getValues().forEach(r => {
+    const c = String(r[col['Category']]).trim(), m = String(r[col['Major']] || '').trim();
+    if (c && c.toLowerCase() !== 'transfer') seen[m + '\u0000' + c] = { name: c, major: m, paidFrom: '' };
   });
-  return Object.keys(seen).map(name => ({ name, paidFrom: '' }));
+  return Object.keys(seen).map(k => seen[k]);
 }
 """.trimStart()
 }

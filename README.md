@@ -46,6 +46,15 @@ one tap, and linked repayments are neither spending nor money in. Refunds (card 
 bank account from merchants or payment gateways such as Amazon or Razorpay) take the category of the
 purchase they reverse and are sent to the Sheet as a minus amount.
 
+Major and minor categories: every category is a minor under a major ("Food › Dining out"); budgets are
+set on the majors in the dashboard. The first sync writes a starter list to the sheet's Categories tab
+(Minor, Major, Paid from), keeping each old line's Paid from; after that the tab is the list. Picking a
+category is two steps (major, then minor), and the Ledger filters by major or by minor. The Spends tab
+gets Major and Confirmed columns. UPI payments to a person wait in "To confirm": small ones (up to ₹300,
+set in Settings) are suggested as Everyday UPI and count there until confirmed; bigger ones are left
+blank. One tap on Confirm accepts a suggestion. Shared costs paid in full, like a badminton court, use
+Split.
+
 ## For developers
 
 - `core-parser`: pure Kotlin, SMS filtering, parsing and dedupe keys. Run `./gradlew :core-parser:test`.

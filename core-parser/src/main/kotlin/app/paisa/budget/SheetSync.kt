@@ -23,11 +23,24 @@ object SheetSync {
         val description: String,
         /** Rupees; refunds are negative. */
         val amountPaise: Long,
+        /** Category path; the Sheet gets [major] and [minor] in their own columns. */
         val category: String,
+        /** False for a payment to a person not yet confirmed by the user. */
+        val confirmed: Boolean,
         /** Category last sent for this row, or null if it was never sent. */
         val prev: String?,
         val pairId: String?,
-    )
+    ) {
+        /** Sheet "Major" column: the major, "Transfer", or blank for a category with no major. */
+        val major: String get() = when {
+            category == Categories.TRANSFER -> category
+            CategoryTree.SEP.trim() in category -> CategoryTree.major(category)
+            else -> ""
+        }
+
+        /** Sheet "Category" column: the minor (or the whole name when there is no major). */
+        val minor: String get() = if (CategoryTree.SEP.trim() in category) CategoryTree.minor(category) else category
+    }
 
     data class Outgoing(val rows: List<OutRow>, val remove: List<String>)
 
@@ -55,6 +68,7 @@ object SheetSync {
                     (c.sharePaise?.let { " (split of ₹${groupIndian(t.amountPaise / 100)}, your share)" } ?: ""),
                 amountPaise = c.budgetPaise,
                 category = category,
+                confirmed = !c.toConfirm,
                 prev = synced[c.entry.key],
                 pairId = c.pairId,
             )
@@ -64,7 +78,7 @@ object SheetSync {
 
     /**
      * Turns categories changed in the Sheet into row notes. [changed] maps dedupe key to the Sheet's
-     * category. Returns the notes to save (rows not in the ledger are skipped).
+     * category, "Major › Minor" when the Major column is filled. Returns the notes to save (rows not in the ledger are skipped).
      */
     fun incoming(changed: Map<String, String>, rows: List<Classified>, notes: Map<String, RowNote>): Map<String, RowNote> {
         val byKey = rows.associateBy { it.entry.key }

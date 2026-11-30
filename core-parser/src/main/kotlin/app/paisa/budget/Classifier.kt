@@ -26,7 +26,7 @@ enum class RowKind {
 data class Classified(
     val entry: Entry,
     val kind: RowKind,
-    /** Category name, or null when not yet categorised. Only set for SPEND rows. */
+    /** Category path ("Food › Dining out"), or null when not yet categorised. Only set for SPEND rows. */
     val category: String?,
     /** Shared by the two sides of a matched transfer; same as the Sheet's transfer_pair_id. */
     val pairId: String?,
@@ -38,6 +38,8 @@ data class Classified(
     val categoryByUser: Boolean,
     /** The user's own share when the spend is split with others, else null. */
     val sharePaise: Long? = null,
+    /** A payment to a person whose category is only a suggestion until the user confirms it. */
+    val toConfirm: Boolean = false,
 ) {
     val txn: SmsTxn get() = entry.txn
 
@@ -51,6 +53,9 @@ data class Classified(
  * ledger build and the result never drifts from the SMS.
  */
 object Classifier {
+
+    /** Default cut-off for small UPI payments to people (tea, auto, a badminton share): ₹300. */
+    const val DEFAULT_SMALL_UPI_PAISE = 300_00L
 
     /** A matched transfer may land up to this many days after it left (NEFT at night, holidays). */
     private const val MAX_DAYS_AFTER = 3L
@@ -69,10 +74,12 @@ object Classifier {
         categories: List<CategoryDef>,
         splits: Map<String, List<Share>> = emptyMap(),
         settlements: Map<String, Settlement> = emptyMap(),
+        /** UPI payments to people up to this amount are suggested as Everyday UPI. */
+        smallUpiPaise: Long = DEFAULT_SMALL_UPI_PAISE,
     ): List<Classified> {
         val pairs = matchTransfers(entries, notes, settlements.keys)
-        val lineNames = categories.map { it.name }
-        val defaults = Categories.accountDefaults(categories)
+        val tree = CategoryTree.of(categories)
+        val defaults = Categories.accountDefaults(tree.defs)
         val first = entries.map { e ->
             val t = e.txn
             val note = notes[e.key]
@@ -93,23 +100,31 @@ object Classifier {
                 else -> RowKind.MONEY_IN to null
             }
             var byUser = false
+            var toConfirm = false
             val category = if (kind != RowKind.SPEND) null else {
                 val payee = Categories.payeeKey(t.counterparty)
+                val guess = Categories.keywordCategory(t, tree)
                 when {
-                    note?.category != null -> { byUser = true; note.category }
-                    payee != null && rules[payee] != null -> { byUser = true; rules.getValue(payee) }
-                    else -> Categories.keywordCategory(t, lineNames) ?: Categories.accountDefault(t, defaults)
+                    note?.category != null -> { byUser = true; tree.normalise(note.category, guess) }
+                    payee != null && rules[payee] != null -> { byUser = true; tree.normalise(rules.getValue(payee), guess) }
+                    guess != null -> guess
+                    Categories.isPersonPayment(t) -> {
+                        toConfirm = true
+                        Categories.accountDefault(t, defaults)
+                            ?: if (t.amountPaise <= smallUpiPaise) tree.resolve(CategoryTree.EVERYDAY_UPI, CategoryTree.OTHER) else null
+                    }
+                    else -> Categories.accountDefault(t, defaults)
                 }
             }
             val share = if (kind == RowKind.SPEND && t.direction == Direction.DEBIT) splits[e.key]?.takeIf { it.isNotEmpty() }
                 ?.let { Splits.myShare(t.amountPaise, it) } else null
             Classified(e, kind, if (kind == RowKind.SPEND) category else null,
                 if (kind == RowKind.TRANSFER) pair?.first else null, if (kind == RowKind.TRANSFER) pair?.third else null,
-                reason, byUser, share)
+                reason, byUser, share, toConfirm)
         }
-        // Second pass: a refund with no category of its own takes the category of the purchase it reverses.
+        // Second pass: a refund takes the category of the purchase it reverses, unless the user chose one.
         return first.map { c ->
-            if (c.kind == RowKind.SPEND && c.category == null && c.txn.direction == Direction.CREDIT) {
+            if (c.kind == RowKind.SPEND && !c.categoryByUser && c.txn.direction == Direction.CREDIT) {
                 Splits.purchaseCategory(c, first)?.let { c.copy(category = it) } ?: c
             } else c
         }
@@ -170,7 +185,7 @@ object Classifier {
         if (c.isCardBillPayment && Categories.isCardBillPayee(d.counterparty)) s += 30
         if (d.channel in TRANSFER_CHANNELS && c.channel in TRANSFER_CHANNELS) s += 5
         // A debit to a known merchant is a purchase, whatever happens to arrive elsewhere that day.
-        if (!strong && Categories.keywordIntent(d) != null) return null
+        if (!strong && Categories.keywordGuess(d) != null) return null
         if (!strong && d.amountPaise < WEAK_PAIR_MIN_PAISE) return null
         if (userSaysTransfer) s += 20
         return s

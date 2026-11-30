@@ -1,7 +1,7 @@
 package app.paisa.sms
 
 import android.content.Context
-import app.paisa.budget.Categories
+import app.paisa.budget.CategoryTree
 import app.paisa.budget.CategoryDef
 import app.paisa.budget.Classified
 import app.paisa.budget.Classifier
@@ -42,10 +42,8 @@ data class LedgerSnapshot(
     val suggestions: List<Suggestion> by lazy { Splits.suggestions(rows.map { it.c }, owed) }
     fun row(key: String): LedgerRow? = rows.firstOrNull { it.key == key }
 
-    /** Names to offer when picking a category: the Sheet's, else the built-in ones, plus any already in use. */
-    val categoryNames: List<String>
-        get() = (categories.map { it.name }.ifEmpty { Categories.builtInNames } +
-            rows.mapNotNull { it.c.category } + rules.values).distinctBy { it.lowercase() }
+    /** The category tree: the Sheet's Categories tab, or the built-in tree until it has majors. */
+    val tree: CategoryTree by lazy { CategoryTree.of(categories) }
 }
 
 /**
@@ -86,7 +84,7 @@ object Ledger {
         val rules = plan.rules()
         val splits = plan.splits()
         val settlements = plan.settlements()
-        val classified = Classifier.classify(parsed.map { Entry(it.third, it.first) }, notes, rules, categories, splits, settlements)
+        val classified = Classifier.classify(parsed.map { Entry(it.third, it.first) }, notes, rules, categories, splits, settlements, plan.smallUpiPaise())
             .associateBy { it.entry.key }
         val rows = parsed.map { (t, sms, key) -> LedgerRow(t, sms.rawId, sms.receivedAt, classified.getValue(key)) }
         return LedgerSnapshot(

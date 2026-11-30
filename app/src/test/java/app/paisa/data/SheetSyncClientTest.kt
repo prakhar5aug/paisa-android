@@ -36,15 +36,22 @@ class SheetSyncClientTest {
         val r = SheetSyncClient.run(ctx) { u, body ->
             assertEquals(url, u)
             sent = JSONObject(body)
-            """{"ok":true,"added":2,"updated":0,"removed":0,"changed":{"$swiggyKey":"Groceries"},
-               "categories":[{"name":"Groceries","paidFrom":"Equitas"},{"name":"Food","paidFrom":""}]}"""
+            """{"ok":true,"added":2,"updated":0,"removed":0,"changed":{"$swiggyKey":"Groceries › Quick commerce"},
+               "categories":[{"name":"Quick commerce","major":"Groceries","paidFrom":"Equitas"},{"name":"Food delivery","major":"Food","paidFrom":""}]}"""
         }
         val req = sent!!
         assertEquals(key, req.getString("key"))
         val rows = req.getJSONArray("rows")
         assertEquals(2, rows.length())
         val byDesc = (0 until rows.length()).map { rows.getJSONObject(it) }.associateBy { it.getString("description") }
-        assertEquals("Food", byDesc.getValue("Swiggy").getString("category"))
+        assertEquals("Food › Food delivery", byDesc.getValue("Swiggy").getString("category"))
+        assertEquals("Food", byDesc.getValue("Swiggy").getString("major"))
+        assertEquals("Food delivery", byDesc.getValue("Swiggy").getString("minor"))
+        assertEquals(true, byDesc.getValue("Swiggy").getBoolean("confirmed"))
+        assertEquals("Transfer", byDesc.getValue("CRED Club").getString("major"))
+        // No categories with majors yet: the starter tree goes along for the Categories tab.
+        val seed = req.getJSONArray("seed")
+        assertEquals(19, (0 until seed.length()).map { seed.getJSONObject(it).getString("major") }.distinct().size)
         assertEquals(378.0, byDesc.getValue("Swiggy").getDouble("amount"), 0.0)
         assertEquals("Transfer", byDesc.getValue("CRED Club").getString("category"))
         assertTrue(byDesc.getValue("Swiggy").isNull("prev"))
@@ -52,15 +59,16 @@ class SheetSyncClientTest {
         assertEquals(2, r.added)
         assertEquals(1, r.fromSheet)
         val p = PlanStore.get(ctx)
-        assertEquals(listOf(CategoryDef("Groceries", "Equitas"), CategoryDef("Food", "")), p.categories())
-        assertEquals("Groceries", p.synced()[swiggyKey])
-        assertEquals("Groceries", Ledger.build(ctx).rows.first { it.key == swiggyKey }.c.category)
+        assertEquals(listOf(CategoryDef("Quick commerce", "Equitas", "Groceries"), CategoryDef("Food delivery", "", "Food")), p.categories())
+        assertEquals("Groceries › Quick commerce", p.synced()[swiggyKey])
+        assertEquals("Groceries › Quick commerce", Ledger.build(ctx).rows.first { it.key == swiggyKey }.c.category)
 
         // Next sync sends what the sheet holds as the previous value.
         SheetSyncClient.run(ctx) { _, body ->
             val again = JSONObject(body).getJSONArray("rows")
             val sw = (0 until again.length()).map { again.getJSONObject(it) }.first { it.getString("k") == swiggyKey }
-            assertEquals("Groceries", sw.getString("prev"))
+            assertEquals("Groceries › Quick commerce", sw.getString("prev"))
+            assertTrue(!JSONObject(body).has("seed"))
             """{"ok":true,"added":0,"updated":0,"removed":0,"changed":{},"categories":[]}"""
         }
         assertEquals(2, p.categories().size)

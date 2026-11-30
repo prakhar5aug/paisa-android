@@ -106,7 +106,7 @@ class PaisaDb private constructor(context: Context, plain: Boolean) {
         }.onFailure { CrashLog.record(context, it) }
     }
 
-    private object Schema : SupportSQLiteOpenHelper.Callback(3) {
+    private object Schema : SupportSQLiteOpenHelper.Callback(4) {
         override fun onCreate(db: SupportSQLiteDatabase) {
             db.execSQL(
                 """
@@ -130,8 +130,19 @@ class PaisaDb private constructor(context: Context, plain: Boolean) {
             // "Always use this category for this payee".
             db.execSQL("CREATE TABLE IF NOT EXISTS category_rule (payee TEXT PRIMARY KEY, category TEXT NOT NULL)")
             db.execSQL("CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-            // Categories from the Google Sheet's Categories tab.
-            db.execSQL("CREATE TABLE IF NOT EXISTS category (name TEXT PRIMARY KEY, paid_from TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL DEFAULT 0)")
+            // Categories from the Google Sheet's Categories tab: a minor (name) under its major.
+            val hasOld = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='category'").use { it.count > 0 }
+            val hasMajor = hasOld && db.query("PRAGMA table_info(category)").use { c ->
+                var found = false
+                while (c.moveToNext()) if (c.getString(c.getColumnIndexOrThrow("name")) == "major") found = true
+                found
+            }
+            if (hasOld && !hasMajor) db.execSQL("ALTER TABLE category RENAME TO category_v3")
+            db.execSQL("CREATE TABLE IF NOT EXISTS category (name TEXT NOT NULL, major TEXT NOT NULL DEFAULT '', paid_from TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (major, name))")
+            if (hasOld && !hasMajor) {
+                db.execSQL("INSERT OR IGNORE INTO category (name, major, paid_from, position) SELECT name, '', paid_from, position FROM category_v3")
+                db.execSQL("DROP TABLE category_v3")
+            }
             // The category last sent to the Sheet for each row, to spot edits made in the Sheet.
             db.execSQL("CREATE TABLE IF NOT EXISTS sync_state (dedupe_key TEXT PRIMARY KEY, category TEXT NOT NULL)")
             // Other people's shares of a split spend.
