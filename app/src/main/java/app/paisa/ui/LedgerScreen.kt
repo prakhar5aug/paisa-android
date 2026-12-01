@@ -372,7 +372,7 @@ private fun TxnList(rows: List<LedgerRow>, onConfirm: (LedgerRow) -> Unit, onTap
 /** What a row counts as, in a few words. */
 internal fun rowTag(row: LedgerRow): String = when (row.c.kind) {
     RowKind.TRANSFER -> "Transfer" + (row.c.reason?.let { " · $it" } ?: "")
-    RowKind.MONEY_IN -> "Money in"
+    RowKind.MONEY_IN -> "Money in" + (row.c.category?.let { " · " + app.paisa.budget.CategoryTree.minor(it) } ?: "")
     RowKind.IGNORED -> "Left out"
     RowKind.SETTLEMENT -> row.c.reason ?: "Paid back"
     RowKind.PASS_THROUGH -> "Pass-through · " + (row.c.reason ?: "")

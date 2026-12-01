@@ -29,6 +29,7 @@ class SheetSyncClientTest {
         store.insert("AD-HDFCBK-S", "Spent Rs.378 On HDFC Bank Card 4321 At Swiggy On 2026-10-04:20:57:43.Not You?", 1L)
         store.insert("CP-EQUTAS-S", "INR 4,491.00 debited from Equitas-4444 via UPI -Ref:600000000021 to CRED Club on 13-10-26.Bal INR 7,031.19.Not U?SMS BLOCK UPI to 7045030000", 2L)
         PlanStore.get(ctx).setSetting(PlanStore.SYNC_URL, url)
+        PlanStore.get(ctx).setSetting(PlanStore.OWNER, "Prakhar")
         val key = PlanStore.get(ctx).syncKey()
         val swiggyKey = Ledger.build(ctx).rows.first { it.txn.counterparty == "Swiggy" }.key
 
@@ -49,6 +50,10 @@ class SheetSyncClientTest {
         assertEquals("Food delivery", byDesc.getValue("Swiggy").getString("minor"))
         assertEquals(true, byDesc.getValue("Swiggy").getBoolean("confirmed"))
         assertEquals("Transfer", byDesc.getValue("CRED Club").getString("major"))
+        assertEquals("Prakhar", byDesc.getValue("Swiggy").getString("owner"))
+        assertEquals("Debit", byDesc.getValue("Swiggy").getString("dir"))
+        assertEquals(7031.19, byDesc.getValue("CRED Club").getDouble("bal"), 0.0)
+        assertEquals("", byDesc.getValue("Swiggy").getString("bal"))
         // No categories with majors yet: the starter tree goes along for the Categories tab.
         val seed = req.getJSONArray("seed")
         assertEquals(19, (0 until seed.length()).map { seed.getJSONObject(it).getString("major") }.distinct().size)

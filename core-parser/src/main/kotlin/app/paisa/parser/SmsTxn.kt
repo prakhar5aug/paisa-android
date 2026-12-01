@@ -24,6 +24,8 @@ data class SmsTxn(
     val channel: String? = null,
     /** True for a payment received towards a credit card bill: a Transfer, never income. */
     val isCardBillPayment: Boolean = false,
+    /** Credit card only: the available limit the SMS reports, if any. Not part of the dedupe key. */
+    val availableLimitPaise: Long? = null,
 ) {
     /** Stable id of the account this belongs to, e.g. "ICICI-CREDIT_CARD-6002". */
     val accountKey: String get() = "$bank-$instrument-${last4 ?: "NA"}"

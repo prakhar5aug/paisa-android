@@ -64,6 +64,15 @@ past or present, as pass-through, paid for someone or a repayment, and "Unlink a
 gets Major "Pass-through" for these rows with Amount ₹0, plus Full amount, Person, Owed to me, Holding and
 Link id columns.
 
+Money in and out per account: the Sheet gets every row that moves money, not only spends. Money in goes as
+Major "Income" (Salary, Interest, Cashback or Other income); salary is picked up from SAL, SALARY or
+PAYROLL in the SMS, and otherwise one tap on "Always use this for money from …" marks that payer as
+salary from then on. Both sides of a transfer go as "Transfer" with the same Transfer pair id, so the
+dashboard can show money moving between accounts without counting it twice. Every row also has Direction
+(Debit or Credit), Owner (the name set under "Whose phone is this" in Settings), Balance after (bank
+accounts) and Available limit (credit cards), taken from the SMS when it gives them. Re-paste the setup
+script after updating so the sheet gets these columns.
+
 ## For developers
 
 - `core-parser`: pure Kotlin, SMS filtering, parsing and dedupe keys. Run `./gradlew :core-parser:test`.
