@@ -113,7 +113,14 @@ object Classifier {
             }
             var byUser = false
             var toConfirm = false
-            val category = if (kind != RowKind.SPEND) null else {
+            val category = if (kind == RowKind.MONEY_IN) {
+                val payee = Categories.payeeKey(t.counterparty)
+                when {
+                    note?.category != null && Income.isIncome(note.category) -> { byUser = true; note.category }
+                    payee != null && rules[Income.ruleKey(payee)] != null -> { byUser = true; rules.getValue(Income.ruleKey(payee)) }
+                    else -> Income.guess(t)
+                }
+            } else if (kind != RowKind.SPEND) null else {
                 val payee = Categories.payeeKey(t.counterparty)
                 val guess = Categories.keywordCategory(t, tree)
                 when {
@@ -139,7 +146,7 @@ object Classifier {
                 if (t.direction == Direction.CREDIT) PassThrough.linkId(e.key)
                 else passLinks.firstOrNull { it.debitKey == e.key }?.let { PassThrough.linkId(it.creditKey) }
             } else null
-            Classified(e, kind, if (kind == RowKind.SPEND) cat else null,
+            Classified(e, kind, if (kind == RowKind.SPEND || kind == RowKind.MONEY_IN) cat else null,
                 if (kind == RowKind.TRANSFER) pair?.first else null, if (kind == RowKind.TRANSFER) pair?.third else null,
                 reason, byUser, share, toConfirm && !forOthers, forOthers, linkId)
         }
@@ -246,5 +253,27 @@ object Classifier {
         val (x, y) = if (a < b) a to b else b to a
         val h = MessageDigest.getInstance("SHA-256").digest("$x|$y".toByteArray())
         return "tp-" + h.take(6).joinToString("") { "%02x".format(it) }
+    }
+}
+
+/** Money coming in: shown and synced, never counted as spending. Paths are under the "Income" major. */
+object Income {
+    const val MAJOR = "Income"
+    val minors = listOf("Salary", "Interest", "Cashback", "Other income")
+    private val salary = Regex("\\bSAL(ARY)?\\b|\\bSALARY|PAYROLL", RegexOption.IGNORE_CASE)
+
+    fun isIncome(category: String): Boolean = CategoryTree.major(category).equals(MAJOR, ignoreCase = true)
+
+    fun path(minor: String) = CategoryTree.path(MAJOR, minor)
+
+    /** "Always" rules for money in are kept apart from spending rules, so paying and being paid by the same person don't clash. */
+    fun ruleKey(payee: String) = "MONEY IN · $payee"
+
+    /** Salary when the SMS says so (SAL, SALARY, PAYROLL); interest and cashback by channel; else other income. */
+    fun guess(t: SmsTxn): String = when {
+        t.channel == "INTEREST" -> path("Interest")
+        t.channel == "CASHBACK" -> path("Cashback")
+        listOfNotNull(t.counterparty, t.reference, t.channel).any { salary.containsMatchIn(it) } -> path("Salary")
+        else -> path("Other income")
     }
 }

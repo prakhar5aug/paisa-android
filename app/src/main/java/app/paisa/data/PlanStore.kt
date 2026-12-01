@@ -199,6 +199,9 @@ class PlanStore private constructor(private val paisa: PaisaDb) {
     /** UPI payments to people up to this amount are suggested as Everyday UPI (default ₹300). */
     fun smallUpiPaise(): Long = setting(SMALL_UPI)?.toLongOrNull() ?: app.paisa.budget.Classifier.DEFAULT_SMALL_UPI_PAISE
 
+    /** Whose phone this is, sent with every row so a shared sheet can tell people apart. */
+    fun owner(): String = setting(OWNER).orEmpty()
+
     fun clearSetting(key: String) {
         db.delete("setting", "key = ?", arrayOf(key))
     }
@@ -217,6 +220,7 @@ class PlanStore private constructor(private val paisa: PaisaDb) {
         const val LAST_SYNC = "last_sync"
         const val SYNC_FROM = "sync_from"
         const val SMALL_UPI = "small_upi_paise"
+        const val OWNER = "owner"
 
         fun get(context: Context): PlanStore = PlanStore(PaisaDb.get(context))
     }

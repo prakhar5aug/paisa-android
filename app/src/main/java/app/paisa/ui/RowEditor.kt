@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import app.paisa.CrashLog
 import app.paisa.budget.Categories
 import app.paisa.budget.CategoryTree
+import app.paisa.budget.Income
 import app.paisa.budget.Holding
 import app.paisa.budget.PassLink
 import app.paisa.budget.PassThrough
@@ -66,9 +67,10 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
         RowKind.PASS_THROUGH -> Counts.PASS_THROUGH
     }
     var counts by remember { mutableStateOf(current) }
-    var category by remember { mutableStateOf(row.c.category) }
     val payee = Categories.payeeKey(t.counterparty)
     var always by remember { mutableStateOf(false) }
+    var income by remember { mutableStateOf(row.c.category?.takeIf { row.c.kind == RowKind.MONEY_IN } ?: Income.path("Other income")) }
+    var category by remember { mutableStateOf(row.c.category.takeIf { row.c.kind == RowKind.SPEND }) }
     var splitting by remember { mutableStateOf(false) }
     var forSomeone by remember { mutableStateOf(false) }
     var linking by remember { mutableStateOf(false) }
@@ -108,6 +110,7 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
             else -> null // money in or paid back: automatic
         }
         val pickedChanged = category != row.c.category || (!row.c.categoryByUser && category != null)
+        val incomeChanged = current != Counts.MONEY_IN || income != row.c.category
         scope.launch {
             withContext(Dispatchers.IO) {
                 runCatching {
@@ -115,6 +118,11 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
                     if (current == Counts.PASS_THROUGH && counts != Counts.PASS_THROUGH) plan.unlink(row.key)
                     if (counts == Counts.PASS_THROUGH && credit) passPicked.forEach { plan.addPassLink(PassLink(row.key, it)) }
                     val rowCategory = when {
+                        counts == Counts.MONEY_IN -> when {
+                            always && payee != null -> { plan.setRule(Income.ruleKey(payee), income); null }
+                            incomeChanged -> income
+                            else -> snap.notes[row.key]?.category?.takeIf(Income::isIncome)
+                        }
                         counts != Counts.SPEND -> null
                         always && payee != null -> { plan.setRule(payee, category); null }
                         pickedChanged -> category
@@ -149,6 +157,21 @@ fun RowEditor(row: LedgerRow, snap: LedgerSnapshot, onDismiss: () -> Unit, onSav
                     ) {
                         RadioButton(selected = counts == value, onClick = { counts = value })
                         Text(label, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                if (counts == Counts.MONEY_IN) {
+                    Text("Money in as", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Income.minors.forEach { mi ->
+                            val path = Income.path(mi)
+                            FilterChip(selected = income == path, onClick = { income = path }, label = { Text(mi) })
+                        }
+                    }
+                    if (payee != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.selectable(selected = always, onClick = { always = !always })) {
+                            Checkbox(checked = always, onCheckedChange = { always = it })
+                            Text("Always use this for money from ${t.counterparty}", style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                 }
                 if (counts == Counts.SPEND) {

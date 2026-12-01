@@ -66,15 +66,19 @@ fun SettingsScreen() {
     var confirmRestart by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var cutoff by remember { mutableStateOf("") }
+    var owner by remember { mutableStateOf("") }
+    var savedOwner by remember { mutableStateOf("") }
     LaunchedEffect(bump) {
         withContext(Dispatchers.IO) {
             val p = PlanStore.get(context)
             cutoff = typedRupees(p.smallUpiPaise())
+            savedOwner = p.owner()
             savedUrl = p.setting(PlanStore.SYNC_URL).orEmpty()
             lastSync = p.setting(PlanStore.LAST_SYNC)
             syncFrom = p.syncFrom()
         }
         if (url.isEmpty()) url = savedUrl
+        if (owner.isEmpty()) owner = savedOwner
     }
 
     fun io(block: (PlanStore) -> Unit) {
@@ -148,6 +152,24 @@ fun SettingsScreen() {
                 Text(if (busy) "Starting again…" else "Start sync again")
             }
             note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+
+            Text("Whose phone is this", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+            Text(
+                "Sent with every row as Owner, so a sheet shared by two people can show money per person.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    owner, { owner = it },
+                    label = { Text("Your name") }, singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    enabled = owner.trim() != savedOwner,
+                    onClick = { val o = owner.trim(); io { it.setSetting(PlanStore.OWNER, o) } },
+                ) { Text("Save") }
+            }
 
             Text("Payments to people", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
             Text(

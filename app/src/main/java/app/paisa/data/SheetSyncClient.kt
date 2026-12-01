@@ -65,6 +65,7 @@ object SheetSyncClient {
         val classified = snap.rows.map { it.c }
         val out = SheetSync.outgoing(classified, plan.synced(), plan.syncFrom(), snap.owed, snap.holdings, snap.passLinks)
 
+        val owner = plan.owner()
         val body = JSONObject().apply {
             put("key", plan.syncKey())
             put("rows", JSONArray().apply {
@@ -84,6 +85,10 @@ object SheetSyncClient {
                         put("owed", if (r.owedPaise > 0) BigDecimal.valueOf(r.owedPaise).movePointLeft(2) else if (r.fullPaise != null && r.person.isNotEmpty()) 0 else "")
                         put("holding", if (r.holdingPaise > 0) BigDecimal.valueOf(r.holdingPaise).movePointLeft(2) else "")
                         put("link", r.linkId ?: "")
+                        put("dir", r.direction)
+                        put("owner", owner)
+                        put("bal", r.balancePaise?.let { BigDecimal.valueOf(it).movePointLeft(2) } ?: "")
+                        put("limit", r.limitPaise?.let { BigDecimal.valueOf(it).movePointLeft(2) } ?: "")
                         put("prev", r.prev ?: JSONObject.NULL)
                         put("pair", r.pairId ?: "")
                     })
@@ -156,7 +161,7 @@ object SheetSyncClient {
 const KEY = '__KEY__';
 const TAB = 'Spends';
 const BASE = ['Date', 'Account', 'Description', 'Amount', 'Category'];
-const EXTRA = ['Major', 'Confirmed', 'Dedupe key', 'Source', 'Transfer pair id', 'Full amount', 'Person', 'Owed to me', 'Holding', 'Link id'];
+const EXTRA = ['Major', 'Confirmed', 'Dedupe key', 'Source', 'Transfer pair id', 'Full amount', 'Person', 'Owed to me', 'Holding', 'Link id', 'Direction', 'Owner', 'Balance after', 'Available limit'];
 const SEP = ' › ';
 
 function doGet() {
@@ -209,7 +214,10 @@ function doPost(e) {
         'Confirmed': r.confirmed === false ? 'No' : 'Yes', 'Dedupe key': r.k, 'Source': 'sms', 'Transfer pair id': r.pair || '',
         'Full amount': r.full === '' || r.full == null ? '' : Number(r.full), 'Person': r.person || '',
         'Owed to me': r.owed === '' || r.owed == null ? '' : Number(r.owed),
-        'Holding': r.holding === '' || r.holding == null ? '' : Number(r.holding), 'Link id': r.link || '' };
+        'Holding': r.holding === '' || r.holding == null ? '' : Number(r.holding), 'Link id': r.link || '',
+        'Direction': r.dir || '', 'Owner': r.owner || '',
+        'Balance after': r.bal === '' || r.bal == null ? '' : Number(r.bal),
+        'Available limit': r.limit === '' || r.limit == null ? '' : Number(r.limit) };
       // A category edited in the sheet stays as typed; the app takes it on and sends it back tidied next time.
       if (!edited) { want['Category'] = r.minor; want['Major'] = r.major; }
       else if (r.confirmed === false) want['Confirmed'] = 'Yes';

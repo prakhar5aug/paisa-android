@@ -21,6 +21,9 @@ import java.util.Locale
 object SmsParser {
 
     /** Amount: 1,08,632.00 / 4000. / 942.9 */
+    /** "Avl Limit: INR 1,16,838.42", "Available credit limit is Rs 50,000". */
+    private val LIMIT = Regex("(?:Avl|Avbl|Available)\\.?\\s*(?:Cr(?:edit)?\\.?\\s*)?(?:Limit|Lmt)\\s*(?:is|:)?\\s*(?:INR|Rs\\.?)\\s*([0-9][0-9,]*(?:\\.[0-9]+)?)", RegexOption.IGNORE_CASE)
+
     private const val A = "([0-9][0-9,]*(?:\\.[0-9]+)?)\\.?"
 
     private class Template(
@@ -239,7 +242,8 @@ object SmsParser {
             val m = t.regex.find(text) ?: continue
             val txn = runCatching { t.build(m.groupValues, received) }.getOrNull() ?: continue
             if (txn.amountPaise <= 0) continue
-            return ParseResult.Txn(txn.copy(counterparty = txn.counterparty?.let(::clean)))
+            val limit = if (txn.instrument == Instrument.CREDIT_CARD) LIMIT.find(text)?.let { runCatching { paise(it.groupValues[1]) }.getOrNull() } else null
+            return ParseResult.Txn(txn.copy(counterparty = txn.counterparty?.let(::clean), availableLimitPaise = limit))
         }
         for (r in ignoreRules) {
             if (r.senders != null && header !in r.senders) continue

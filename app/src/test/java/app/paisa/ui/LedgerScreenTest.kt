@@ -164,6 +164,25 @@ class LedgerScreenTest {
         compose.onNodeWithText("Closed").assertExists()
     }
 
+    @Test fun moneyInCanBeMarkedSalaryForAlways() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(ctx).grantPermissions(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
+        val store = SmsStore.get(ctx)
+        val now = System.currentTimeMillis()
+        store.insert("AD-ICICIT-S", "ICICI Bank Account XX111 credited:Rs. 1,00,000.00 on 30-Oct-26. Info NEFT-HSBCN00000000001-ACMECO. Available Balance is Rs. 2,00,000.00.", now)
+        store.insert("AD-ICICIT-S", "ICICI Bank Account XX111 credited:Rs. 1,00,000.00 on 30-Nov-26. Info NEFT-HSBCN00000000002-ACMECO. Available Balance is Rs. 3,00,000.00.", now + 1)
+        compose.setContent { LedgerScreen() }
+        showAllDates()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Money in · Other income", substring = true).fetchSemanticsNodes().size == 2 }
+        compose.onAllNodesWithText("ACMECO")[0].performClick()
+        compose.onNodeWithText("Salary").performScrollTo().performClick()
+        compose.onNodeWithText("Always use this for money from ACMECO").performScrollTo().performClick()
+        compose.onNodeWithText("Save").performClick()
+        // The rule covers this month's credit and every later one.
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Money in · Salary", substring = true).fetchSemanticsNodes().size == 2 }
+        assertEquals("Income › Salary", PlanStore.get(ctx).rules()["MONEY IN · ACMECO"])
+    }
+
     private fun showAllDates() {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("This month ▾").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("This month ▾").performClick()

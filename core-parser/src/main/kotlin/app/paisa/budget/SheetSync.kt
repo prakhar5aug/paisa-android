@@ -7,9 +7,11 @@ import java.time.LocalDate
  * What the app sends to the Google Sheet's Spends tab and how category edits made in the Sheet come
  * back. The Sheet is where categories are fixed up; the app is where the rows come from.
  *
- * Rows sent: every spend (refunds as a minus amount) and the sending side of every transfer, with
- * category "Transfer" so the web dashboard skips it. Money in and rows left out are not sent; a row
- * sent before that has since become one of those is removed from the Sheet.
+ * Rows sent: every spend (refunds as a minus amount), both sides of every transfer (category
+ * "Transfer", one pair id, so the dashboard can show money moving between accounts without counting
+ * it twice), and money in (Income › Salary, Interest, Cashback or Other income). Each row says
+ * Debit or Credit, whose phone sent it, and the balance or card limit the SMS gave. Rows left out
+ * are not sent; a row sent before that has since been left out is removed from the Sheet.
  *
  * Category conflicts: the app remembers the category it last sent for each row. If the Sheet now
  * holds something else, the user changed it there, and the Sheet's value wins.
@@ -43,6 +45,12 @@ object SheetSync {
         val holdingPaise: Long = 0,
         /** Shared by a pass-through credit and its onward debits. */
         val linkId: String? = null,
+        /** "Debit" or "Credit". */
+        val direction: String = "Debit",
+        /** Account balance after this row, from the SMS (bank accounts and prepaid cards). */
+        val balancePaise: Long? = null,
+        /** Credit card available limit after this row, from the SMS. */
+        val limitPaise: Long? = null,
     ) {
         /** Sheet "Major" column: the major, "Transfer", or blank for a category with no major. */
         val major: String get() = when {
@@ -80,7 +88,8 @@ object SheetSync {
             val category = when {
                 c.kind == RowKind.SPEND && c.forOthers && c.budgetPaise == 0L -> CategoryTree.path(PASS_THROUGH, "Paid for someone")
                 c.kind == RowKind.SPEND -> c.category ?: ""
-                c.kind == RowKind.TRANSFER && t.direction == Direction.DEBIT -> Categories.TRANSFER
+                c.kind == RowKind.TRANSFER -> Categories.TRANSFER
+                c.kind == RowKind.MONEY_IN -> c.category ?: Income.path("Other income")
                 c.kind == RowKind.PASS_THROUGH -> CategoryTree.path(PASS_THROUGH, if (t.direction == Direction.CREDIT) "Received" else "Passed on")
                 else -> null
             } ?: continue
@@ -103,7 +112,11 @@ object SheetSync {
                         c.sharePaise != null -> " (split of ₹${groupIndian(t.amountPaise / 100)}, your share)"
                         else -> ""
                     },
-                amountPaise = if (c.kind == RowKind.PASS_THROUGH) 0 else c.budgetPaise,
+                amountPaise = when (c.kind) {
+                    RowKind.PASS_THROUGH -> 0
+                    RowKind.TRANSFER, RowKind.MONEY_IN -> t.amountPaise
+                    else -> c.budgetPaise
+                },
                 category = category,
                 confirmed = !c.toConfirm,
                 prev = synced[c.entry.key],
@@ -113,6 +126,9 @@ object SheetSync {
                 owedPaise = owedBy[c.entry.key].orEmpty().sumOf { it.leftPaise },
                 holdingPaise = held[c.entry.key]?.heldPaise ?: 0,
                 linkId = c.linkId,
+                direction = if (t.direction == Direction.CREDIT) "Credit" else "Debit",
+                balancePaise = if (t.instrument == app.paisa.parser.Instrument.CREDIT_CARD) null else t.balancePaise,
+                limitPaise = if (t.instrument == app.paisa.parser.Instrument.CREDIT_CARD) t.availableLimitPaise ?: t.balancePaise else null,
             )
         }
         return Outgoing(out, synced.keys.filter { it !in keep }.sorted())
@@ -131,6 +147,7 @@ object SheetSync {
             val existing = notes[key]
             out[key] = when {
                 v.equals(Categories.TRANSFER, ignoreCase = true) -> RowNote(null, RowOverride.TRANSFER)
+                c.kind == RowKind.MONEY_IN && (v.isEmpty() || Income.isIncome(v)) -> RowNote(v.ifEmpty { null }, existing?.override)
                 v.isEmpty() -> RowNote(null, if (c.kind == RowKind.SPEND) existing?.override else RowOverride.SPEND)
                 else -> RowNote(v, if (c.kind == RowKind.SPEND) existing?.override else RowOverride.SPEND)
             }
