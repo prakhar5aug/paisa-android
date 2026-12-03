@@ -127,6 +127,14 @@ class GoogleSheetSyncTest {
         assertEquals(1, r.fromSheet)
         assertEquals("Groceries › Quick commerce", Ledger.build(ctx).rows.first { it.txn.counterparty == "Swiggy" }.c.category)
 
+        // A later sync date takes older rows this phone sent out of the sheet; an earlier one brings them back.
+        PlanStore.get(ctx).setSetting(PlanStore.SYNC_FROM, "2026-10-10")
+        assertEquals(1, SheetSyncClient.runGoogle(ctx, "tok", api).removed)
+        assertEquals(listOf("CRED Club"), spends.drop(1).map { it[head.indexOf("Description")] })
+        PlanStore.get(ctx).clearSetting(PlanStore.SYNC_FROM)
+        assertEquals(1, SheetSyncClient.runGoogle(ctx, "tok", api).added)
+        assertEquals(3, spends.size)
+
         SheetSyncClient.share(ctx, "tok", "partner@example.com", api)
         assertEquals(listOf("partner@example.com"), google.shared)
         assertEquals("partner@example.com", PlanStore.get(ctx).setting(PlanStore.SHARED_WITH))

@@ -66,8 +66,9 @@ object SheetSync {
     data class Outgoing(val rows: List<OutRow>, val remove: List<String>)
 
     /**
-     * Rows to send. Rows dated before [from] are not sent; ones already in the Sheet from an earlier,
-     * wider sync stay there untouched.
+     * Rows to send. Rows dated before [from] are not sent, and ones this phone sent earlier (a wider
+     * sync) are removed, so the Sheet holds exactly the rows from that date on. Rows typed into the
+     * Sheet by hand are never touched.
      */
     fun outgoing(
         rows: List<Classified>,
@@ -84,7 +85,7 @@ object SheetSync {
         val byKey = rows.associateBy { it.entry.key }
         for (c in rows) {
             val t = c.txn
-            if (from != null && t.date < from) { keep += c.entry.key; continue }
+            if (from != null && t.date < from) continue
             val category = when {
                 c.kind == RowKind.SPEND && c.forOthers && c.budgetPaise == 0L -> CategoryTree.path(PASS_THROUGH, "Paid for someone")
                 c.kind == RowKind.SPEND -> c.category ?: ""

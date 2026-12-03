@@ -149,7 +149,7 @@ fun SettingsScreen() {
                 Column(Modifier.weight(1f)) {
                     Text("Sync from: " + (syncFrom?.format(DateTimeFormatter.ofPattern("d MMM yyyy", IN)) ?: "all dates"), style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "Older rows are not sent. Each sync writes only what is new or changed since the last one.",
+                        "Rows before this date are not sent, and the next sync removes older rows this phone added to the sheet. Pick an earlier date to send older rows. Rows you typed into the sheet yourself are never touched.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
