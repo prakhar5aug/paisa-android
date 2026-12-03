@@ -73,6 +73,11 @@ dashboard can show money moving between accounts without counting it twice. Ever
 accounts) and Available limit (credit cards), taken from the SMS when it gives them. Re-paste the setup
 script after updating so the sheet gets these columns.
 
+Sync speed: the app remembers a fingerprint of each row it sent and sends only new or changed rows; for
+the rest it sends just the key and last category so the script can still pick up edits made in the
+Sheet. The script writes all changed rows in one go. An older script (it doesn't answer "v": 2) gets
+every row each time, as before, until it is re-pasted.
+
 ## For developers
 
 - `core-parser`: pure Kotlin, SMS filtering, parsing and dedupe keys. Run `./gradlew :core-parser:test`.

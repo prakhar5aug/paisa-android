@@ -102,6 +102,37 @@ class SheetSyncClientTest {
         assertEquals(1, p.synced().size)
     }
 
+    @Test fun unchangedRowsAreNotSentAgain() {
+        val store = SmsStore.get(ctx)
+        store.insert("AD-HDFCBK-S", "Spent Rs.378 On HDFC Bank Card 4321 At Swiggy On 2026-10-04:20:57:43.Not You?", 1L)
+        store.insert("AD-HDFCBK-S", "Spent Rs.215 On HDFC Bank Card 4321 At Zepto On 2026-11-04:20:57:43.Not You?", 2L)
+        PlanStore.get(ctx).setSetting(PlanStore.SYNC_URL, url)
+        val ok = """{"ok":true,"v":2,"added":0,"updated":0,"removed":0,"changed":{},"categories":[]}"""
+        val bodies = ArrayList<JSONObject>()
+        SheetSyncClient.run(ctx) { _, b -> bodies += JSONObject(b); ok }
+        assertEquals(2, bodies[0].getJSONArray("rows").length())
+        // Nothing changed: no rows, both keys go as known with their last category.
+        SheetSyncClient.run(ctx) { _, b -> bodies += JSONObject(b); ok }
+        assertEquals(0, bodies[1].getJSONArray("rows").length())
+        assertEquals(2, bodies[1].getJSONObject("known").length())
+        // A new SMS: only that row is sent.
+        store.insert("AD-HDFCBK-S", "Spent Rs.99 On HDFC Bank Card 4321 At Blinkit On 2026-11-05:20:57:43.Not You?", 3L)
+        SheetSyncClient.run(ctx) { _, b -> bodies += JSONObject(b); ok }
+        assertEquals(1, bodies[2].getJSONArray("rows").length())
+        assertEquals("Blinkit", bodies[2].getJSONArray("rows").getJSONObject(0).getString("description"))
+    }
+
+    @Test fun olderScriptGetsEveryRowEachTime() {
+        val store = SmsStore.get(ctx)
+        store.insert("AD-HDFCBK-S", "Spent Rs.378 On HDFC Bank Card 4321 At Swiggy On 2026-10-04:20:57:43.Not You?", 1L)
+        PlanStore.get(ctx).setSetting(PlanStore.SYNC_URL, url)
+        val old = """{"ok":true,"added":0,"updated":0,"removed":0,"changed":{},"categories":[]}"""
+        val bodies = ArrayList<JSONObject>()
+        SheetSyncClient.run(ctx) { _, b -> bodies += JSONObject(b); old }
+        SheetSyncClient.run(ctx) { _, b -> bodies += JSONObject(b); old }
+        assertEquals(1, bodies[1].getJSONArray("rows").length())
+    }
+
     @Test fun wrongKeyExplainsWhatToDo() {
         PlanStore.get(ctx).setSetting(PlanStore.SYNC_URL, url)
         val e = runCatching { SheetSyncClient.run(ctx) { _, _ -> """{"ok":false,"error":"wrong key"}""" } }.exceptionOrNull()
