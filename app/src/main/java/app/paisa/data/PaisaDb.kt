@@ -17,19 +17,33 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
  * Versions up to 0.1.3 kept SMS in a plain `paisa.db`; on first open those rows are copied across and
  * the old file is deleted.
  */
-class PaisaDb private constructor(context: Context, plain: Boolean) {
+class PaisaDb private constructor(context: Context, plain: Boolean, sample: Boolean = false) {
 
     /** True when the file is SQLCipher-encrypted (false inside unit tests, or if SQLCipher failed to start). */
-    val encrypted: Boolean = !plain && !isRobolectric()
+    val encrypted: Boolean = !plain && !sample && !isRobolectric()
 
-    private val helper: SupportSQLiteOpenHelper =
-        if (plain) openPlainLegacy(context.applicationContext) else open(context.applicationContext)
+    /** True for the made-up "Try sample data" database, which never holds real data. */
+    val isSample: Boolean = sample
+
+    private val helper: SupportSQLiteOpenHelper = when {
+        sample -> openSample(context.applicationContext)
+        plain -> openPlainLegacy(context.applicationContext)
+        else -> open(context.applicationContext)
+    }
 
     val db: SupportSQLiteDatabase get() = helper.writableDatabase
 
     init {
-        if (!plain) migrateLegacy(context.applicationContext)
+        if (!plain && !sample) migrateLegacy(context.applicationContext)
     }
+
+    /** The sample database: a separate plain file, rebuilt each time sample data is turned on. */
+    private fun openSample(context: Context): SupportSQLiteOpenHelper =
+        FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context).name(SAMPLE_NAME).callback(Schema).build(),
+        ).also { it.writableDatabase }
+
+    fun close() = helper.close()
 
     /**
      * Fallback when SQLCipher can't start on this phone: keep using the old plain file, so the app
@@ -177,10 +191,31 @@ class PaisaDb private constructor(context: Context, plain: Boolean) {
     companion object {
         const val NAME = "paisa-secure.db"
         const val LEGACY_NAME = "paisa.db"
+        const val SAMPLE_NAME = "paisa-sample.db"
 
         @Volatile private var instance: PaisaDb? = null
+        @Volatile private var sampleInstance: PaisaDb? = null
 
-        fun get(context: Context): PaisaDb =
+        /** The database the screens show: the sample one while sample data is on, else the real one. */
+        fun get(context: Context): PaisaDb = if (SampleMode.isOn(context)) sample(context) else real(context)
+
+        /** The sample database (made-up data only). */
+        fun sample(context: Context): PaisaDb =
+            sampleInstance ?: synchronized(this) {
+                sampleInstance ?: PaisaDb(context.applicationContext, plain = true, sample = true).also { sampleInstance = it }
+            }
+
+        /** Closes and deletes the sample database. The real one is never touched. */
+        fun dropSample(context: Context) {
+            synchronized(this) {
+                sampleInstance?.close()
+                sampleInstance = null
+                context.applicationContext.deleteDatabase(SAMPLE_NAME)
+            }
+        }
+
+        /** The real database. New SMS always go here, even while sample data is shown. */
+        fun real(context: Context): PaisaDb =
             instance ?: synchronized(this) {
                 instance ?: try {
                     PaisaDb(context.applicationContext, plain = false)
@@ -192,7 +227,8 @@ class PaisaDb private constructor(context: Context, plain: Boolean) {
 
         /** Unit tests only: forget the open database between tests. */
         internal fun resetForTests() {
-            synchronized(this) { instance = null }
+            synchronized(this) { instance = null; sampleInstance = null }
+            SampleMode.resetForTests()
         }
 
         private fun isRobolectric() = Build.FINGERPRINT == "robolectric"

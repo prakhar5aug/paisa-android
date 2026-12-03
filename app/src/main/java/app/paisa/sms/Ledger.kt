@@ -20,6 +20,7 @@ import app.paisa.data.PlanStore
 import app.paisa.parser.ParseResult
 import app.paisa.parser.SmsParser
 import app.paisa.parser.SmsTxn
+import app.paisa.sample.SampleData
 import java.time.Instant
 import java.time.ZoneId
 
@@ -75,7 +76,8 @@ object Ledger {
         var duplicates = 0
         for (sms in all) {
             val day = Instant.ofEpochMilli(sms.receivedAt).atZone(IST).toLocalDate()
-            when (val r = SmsParser.parse(sms.sender, sms.body, day)) {
+            val result = if (SampleData.isSample(sms.sender)) SampleData.parse(sms.sender, sms.body) else SmsParser.parse(sms.sender, sms.body, day)
+            when (val r = result) {
                 is ParseResult.Txn -> {
                     status[sms.rawId] = "yes"
                     val key = r.txn.dedupeKey()

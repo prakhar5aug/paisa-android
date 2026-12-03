@@ -13,7 +13,7 @@ android {
     defaultConfig {
         applicationId = "app.paisa"
         minSdk = 34 // Android 14
-        targetSdk = 35 // Android 15
+        targetSdk = 36 // Android 16, required by Google Play since 31 Aug 2026
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "0.1.$versionCode"
     }
@@ -77,6 +77,8 @@ dependencies {
     implementation(libs.sqlcipher)
     implementation(libs.androidx.sqlite)
     implementation(libs.androidx.sqlite.framework)
+    // Google sign-in for the user's own sheet (drive.file: only files the app made).
+    implementation(libs.play.services.auth)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.tooling.preview)

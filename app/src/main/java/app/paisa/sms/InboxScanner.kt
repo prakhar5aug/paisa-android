@@ -23,7 +23,7 @@ object InboxScanner {
         if (!hasPermission(context)) return 0
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val since = if (full) 0L else prefs.getLong(LAST_ID, 0L)
-        val store = SmsStore.get(context)
+        val store = SmsStore.real(context)
         var added = 0
         var maxId = since
         context.contentResolver.query(

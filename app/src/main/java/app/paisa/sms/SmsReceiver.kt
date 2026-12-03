@@ -20,7 +20,7 @@ class SmsReceiver : BroadcastReceiver() {
                     val body = msgs.joinToString("") { it.messageBody.orEmpty() }
                     val receivedAt = msgs.minOf { it.timestampMillis }
                     if (MoneySmsDetector.isTransaction(sender, body)) {
-                        SmsStore.get(context).insert(sender, body, receivedAt)
+                        SmsStore.real(context).insert(sender, body, receivedAt)
                     }
                 }
             } finally {

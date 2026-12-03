@@ -92,63 +92,71 @@ fun SettingsScreen() {
         item {
             Text("Settings", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp))
 
-            Text("Google Sheet sync", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
-            Text(
-                "Sync sends your spends and transfers, with their categories, to the Spends tab of your Paisa " +
-                    "Tracker data sheet. Change a category in the sheet and the next sync brings it back here. " +
-                    "The sheet's Categories tab (Minor, Major, Paid from) is the category list; the first sync fills it with a starter list you can edit.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                "One-time setup:\n" +
-                    "1. Tap Copy setup script below.\n" +
-                    "2. Open the sheet on a computer, choose Extensions, then Apps Script. Delete what is there, paste, and save.\n" +
-                    "3. Choose Deploy, then New deployment, type Web app. Execute as: Me. Who has access: Anyone. Deploy and allow access.\n" +
-                    "4. Copy the web app link (ends in /exec), paste it below and tap Save.",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                OutlinedButton(onClick = {
-                    scope.launch {
-                        val key = withContext(Dispatchers.IO) { PlanStore.get(context).syncKey() }
-                        copy(context, SheetSyncClient.script(key))
-                        note = "Script copied. It has this phone's key in it."
-                    }
-                }) { Text("Copy setup script") }
+            GoogleSheetSection(onChanged = { bump++ })
+            SampleSection()
+
+            var showOld by remember(savedUrl) { mutableStateOf(savedUrl.isNotEmpty()) }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 16.dp)) {
+                Text("Older setup: Apps Script link", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                TextButton(onClick = { showOld = !showOld }) { Text(if (showOld) "Hide" else "Show") }
             }
-            OutlinedTextField(
-                url, { url = it.trim() },
-                label = { Text("Sheet sync link") },
-                singleLine = true,
-                isError = url.isNotEmpty() && !url.startsWith("https://script.google.com/"),
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(
-                    enabled = url != savedUrl && (url.isEmpty() || url.startsWith("https://script.google.com/")),
-                    onClick = { io { it.setSetting(PlanStore.SYNC_URL, url) }; note = "Link saved. Tap Sync on the Ledger tab." },
-                ) { Text("Save") }
+            if (showOld) {
                 Text(
-                    lastSync?.let { "Last synced " + DateTimeFormatter.ofPattern("d MMM, h:mm a", IN).format(Instant.parse(it).atZone(ZoneId.systemDefault())) }
-                        ?: if (savedUrl.isEmpty()) "Not set up" else "Not synced yet",
+                    "For a sheet you set up yourself: the phone sends rows through a small Apps Script you add to that sheet. " +
+                        "Signing in with Google above is simpler and needs no script. Change a category in the sheet and the next sync brings it back here.",
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(start = 12.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Text(
+                    "One-time setup:\n" +
+                        "1. Tap Copy setup script below.\n" +
+                        "2. Open the sheet on a computer, choose Extensions, then Apps Script. Delete what is there, paste, and save.\n" +
+                        "3. Choose Deploy, then New deployment, type Web app. Execute as: Me. Who has access: Anyone. Deploy and allow access.\n" +
+                        "4. Copy the web app link (ends in /exec), paste it below and tap Save.",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                    OutlinedButton(onClick = {
+                        scope.launch {
+                            val key = withContext(Dispatchers.IO) { PlanStore.get(context).syncKey() }
+                            copy(context, SheetSyncClient.script(key))
+                            note = "Script copied. It has this phone's key in it."
+                        }
+                    }) { Text("Copy setup script") }
+                }
+                OutlinedTextField(
+                    url, { url = it.trim() },
+                    label = { Text("Sheet sync link") },
+                    singleLine = true,
+                    isError = url.isNotEmpty() && !url.startsWith("https://script.google.com/"),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        enabled = url != savedUrl && (url.isEmpty() || url.startsWith("https://script.google.com/")),
+                        onClick = { io { it.setSetting(PlanStore.SYNC_URL, url) }; note = "Link saved. Tap Sync on the Ledger tab." },
+                    ) { Text("Save") }
+                    Text(
+                        lastSync?.let { "Last synced " + DateTimeFormatter.ofPattern("d MMM, h:mm a", IN).format(Instant.parse(it).atZone(ZoneId.systemDefault())) }
+                            ?: if (savedUrl.isEmpty()) "Not set up" else "Not synced yet",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(start = 12.dp),
+                    )
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text("Sync from: " + (syncFrom?.format(DateTimeFormatter.ofPattern("d MMM yyyy", IN)) ?: "all dates"), style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "Older rows are not sent. Each sync writes only what is new or changed since the last one.",
+                        "Rows before this date are not sent, and the next sync removes older rows this phone added to the sheet. Pick an earlier date to send older rows. Rows you typed into the sheet yourself are never touched.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 TextButton(onClick = { pickFrom = true }) { Text("Change") }
             }
-            OutlinedButton(enabled = savedUrl.isNotEmpty() && !busy, onClick = { confirmRestart = true }, modifier = Modifier.padding(top = 4.dp)) {
+            if (savedUrl.isNotEmpty()) OutlinedButton(enabled = !busy, onClick = { confirmRestart = true }, modifier = Modifier.padding(top = 4.dp)) {
                 Text(if (busy) "Starting again…" else "Start sync again")
             }
             note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
