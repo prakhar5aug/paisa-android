@@ -222,6 +222,20 @@ class PlanStore private constructor(private val paisa: PaisaDb) {
         const val SMALL_UPI = "small_upi_paise"
         const val OWNER = "owner"
 
+        /** Set once the user's own Google Sheet was made by the app (signed in with Google). */
+        const val SHEET_ID = "sheet_id"
+        const val SHEET_URL = "sheet_url"
+        const val GOOGLE_EMAIL = "google_email"
+        /** Set when the first-run setup was finished or skipped. */
+        const val SETUP_DONE = "setup_done"
+        /** Emails the sheet was shared with, one per line. */
+        const val SHARED_WITH = "shared_with"
+
         fun get(context: Context): PlanStore = PlanStore(PaisaDb.get(context))
+
+        /** The real store, whatever the screens show. */
+        fun real(context: Context): PlanStore = PlanStore(PaisaDb.real(context))
+
+        internal fun of(db: PaisaDb): PlanStore = PlanStore(db)
     }
 }

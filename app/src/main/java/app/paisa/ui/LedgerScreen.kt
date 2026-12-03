@@ -56,6 +56,7 @@ import app.paisa.budget.CategoryTree
 import app.paisa.budget.RowKind
 import app.paisa.budget.RowNote
 import app.paisa.data.PlanStore
+import app.paisa.data.SampleMode
 import app.paisa.sms.CatchUpWorker
 import app.paisa.sms.InboxScanner
 import app.paisa.sms.Ledger
@@ -116,12 +117,7 @@ fun LedgerScreen() {
         }
     }
 
-    fun sync() {
-        if (syncing) return
-        syncing = true
-        message = "Syncing with your Google Sheet…"
-        scope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { SheetSyncClient.run(context) } }
+    fun showSync(result: Result<SheetSyncClient.Result>) {
             result.onSuccess {
                 message = "Synced: ${it.added} added, ${it.updated} updated" +
                     (if (it.removed > 0) ", ${it.removed} removed" else "") +
@@ -134,6 +130,24 @@ fun LedgerScreen() {
             }
             syncing = false
             refresh++
+    }
+
+    // Signed in with Google: get a fresh token (Google may ask again), then write to the user's own sheet.
+    val googleSync = rememberGoogleSignIn(
+        onGranted = { g ->
+            scope.launch { showSync(withContext(Dispatchers.IO) { runCatching { SheetSyncClient.runGoogle(context, g.token) } }) }
+        },
+        onError = { syncing = false; message = null; error = it },
+    )
+
+    fun sync() {
+        if (syncing) return
+        syncing = true
+        message = "Syncing with your Google Sheet…"
+        scope.launch {
+            val google = withContext(Dispatchers.IO) { runCatching { SheetSyncClient.usesGoogle(context) }.getOrDefault(false) }
+            if (google && !SampleMode.active) googleSync()
+            else showSync(withContext(Dispatchers.IO) { runCatching { SheetSyncClient.run(context) } })
         }
     }
 
@@ -149,7 +163,7 @@ fun LedgerScreen() {
         onPauseOrDispose { }
     }
 
-    if (!granted) {
+    if (!granted && !SampleMode.active) {
         Disclosure(
             askedOnce = askedOnce,
             error = error,
@@ -180,7 +194,7 @@ fun LedgerScreen() {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Ledger", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-            OutlinedButton(onClick = { scanInbox() }) { Text("Scan") }
+            if (!SampleMode.active) OutlinedButton(onClick = { scanInbox() }) { Text("Scan") }
             Button(onClick = { sync() }, enabled = !syncing, modifier = Modifier.padding(start = 8.dp)) { Text(if (syncing) "Syncing…" else "Sync") }
         }
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }

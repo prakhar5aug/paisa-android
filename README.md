@@ -73,10 +73,25 @@ dashboard can show money moving between accounts without counting it twice. Ever
 accounts) and Available limit (credit cards), taken from the SMS when it gives them. Re-paste the setup
 script after updating so the sheet gets these columns.
 
+Simple setup and sample data: a first-run setup (allow SMS, your first name, sign in with Google) replaces
+the pasted Apps Script for new users. Signing in asks only for `drive.file`, so Paisa can see and change only
+the files it makes: it creates a "Paisa" sheet in the user's Drive (Spends, Categories with the starter list,
+and the Setup, Accounts, Loans and Policies tabs the dashboard reads) and syncs to it with the Sheets API.
+Settings can open the sheet, share it view-only with a household member, or sign out. Phones that already
+sync through the Apps Script link keep doing so (Settings, "Older setup"). "Try sample data" (on the
+welcome screen and in Settings) shows three months of made-up data for a fictional household from a
+separate database, with an Exit strip at the top; sync is off, screenshots are allowed for demos, and new
+SMS keep going to the real data in the background. The app targets Android 16 (API 36).
+
+Google sign-in needs a one-time Google Cloud setup for each signing key: a project with the Google Sheets
+API and Google Drive API turned on, an OAuth consent screen (External, scopes `drive.file` and `email`,
+published to production), and an OAuth client of type Android for package `app.paisa` with the signing
+key's SHA-1. Without it, sign-in shows "isn't registered with Google yet".
+
 ## For developers
 
 - `core-parser`: pure Kotlin, SMS filtering, parsing and dedupe keys. Run `./gradlew :core-parser:test`.
-- `app`: Jetpack Compose UI. Build with `./gradlew :app:assembleRelease` (minSdk 34, targetSdk 35).
+- `app`: Jetpack Compose UI. Build with `./gradlew :app:assembleRelease` (minSdk 34, targetSdk 36).
 - `keystore/paisa-sideload.jks`: shared signing key so each build installs over the last one. It lives in
   this private repo only; swap it for a secret-held release key before any public or Play Store release.
 - GitHub Actions builds the APK on every push and publishes a release from `main`.

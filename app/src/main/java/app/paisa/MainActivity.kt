@@ -8,11 +8,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import app.paisa.data.SampleMode
 import app.paisa.ui.LockedScreen
 import app.paisa.ui.PaisaApp
 import app.paisa.ui.theme.PaisaTheme
@@ -27,12 +29,18 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashLog.install(this)
-        // Keep balances out of the recent-apps screenshot and screen recordings.
+        SampleMode.load(this)
+        // Keep balances out of the recent-apps screenshot and screen recordings (allowed for sample data, for demos).
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         if (InboxScanner.hasPermission(this)) runCatching { CatchUpWorker.schedule(this) }.onFailure { CrashLog.record(this, it) }
         setContent {
             PaisaTheme {
+                val sample = SampleMode.active
+                LaunchedEffect(sample) {
+                    if (sample) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    else window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+                }
                 if (unlocked) PaisaApp() else LockedScreen(onUnlock = ::promptUnlock)
             }
         }

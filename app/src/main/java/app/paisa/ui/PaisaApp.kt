@@ -15,9 +15,25 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import app.paisa.data.PlanStore
+import app.paisa.data.SampleMode
+import app.paisa.sms.SmsStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -37,10 +53,54 @@ private enum class Tab(val route: String, val label: String, val icon: ImageVect
 @Composable
 fun PaisaApp() {
     LastCrashDialog()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val sample = SampleMode.active
+    // First run shows the setup steps. Phones that already have SMS or a sheet link skip them.
+    var needsSetup by remember(sample) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(sample) {
+        needsSetup = if (sample) false else withContext(Dispatchers.IO) {
+            runCatching {
+                val plan = PlanStore.real(context)
+                val done = plan.setting(PlanStore.SETUP_DONE) != null
+                val existing = !plan.setting(PlanStore.SYNC_URL).isNullOrBlank() || SmsStore.real(context).count() > 0
+                if (!done && existing) plan.setSetting(PlanStore.SETUP_DONE, "1")
+                !done && !existing
+            }.getOrDefault(false)
+        }
+    }
+    when (needsSetup) {
+        null -> return
+        true -> { SetupScreen(onDone = { needsSetup = false }); return }
+        false -> Unit
+    }
+    key(sample) { MainTabs(sample) }
+}
+
+/** A strip at the top while sample data is shown, with the way back to the user's own data. */
+@Composable
+private fun SampleBanner() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.statusBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Sample data: made-up numbers. Your own data is safe.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { scope.launch(Dispatchers.IO) { SampleMode.exit(context) } }) { Text("Exit") }
+        }
+    }
+}
+
+@Composable
+private fun MainTabs(sample: Boolean) {
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
     Scaffold(
+        topBar = { if (sample) SampleBanner() },
         bottomBar = {
             NavigationBar {
                 Tab.entries.forEach { tab ->

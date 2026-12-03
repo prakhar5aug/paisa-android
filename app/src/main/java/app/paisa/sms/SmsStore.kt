@@ -72,6 +72,12 @@ class SmsStore private constructor(private val paisa: PaisaDb) {
     }
 
     companion object {
+        /** The SMS the screens show (sample ones while sample data is on). */
         fun get(context: Context): SmsStore = SmsStore(PaisaDb.get(context))
+
+        /** The real store: incoming SMS always go here, never into sample data. */
+        fun real(context: Context): SmsStore = SmsStore(PaisaDb.real(context))
+
+        internal fun of(db: PaisaDb): SmsStore = SmsStore(db)
     }
 }
