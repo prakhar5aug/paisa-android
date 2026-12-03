@@ -76,34 +76,42 @@ object SheetSyncClient {
         val out = SheetSync.outgoing(classified, plan.synced(), plan.syncFrom(), snap.owed, snap.holdings, snap.passLinks)
 
         val owner = plan.owner()
+        val lastHash = plan.sentHashes()
+        val synced = plan.synced()
+        // Each row as JSON; a row whose JSON matches what was last sent is skipped, and only its key and
+        // last category go along so the script can still spot an edit made in the Sheet.
+        val built = out.rows.map { r ->
+            r to JSONObject().apply {
+                put("k", r.key)
+                put("date", r.date)
+                put("account", r.account)
+                put("description", r.description)
+                put("amount", BigDecimal.valueOf(r.amountPaise).movePointLeft(2))
+                put("category", r.category)
+                put("minor", r.minor)
+                put("major", r.major)
+                put("confirmed", r.confirmed)
+                put("full", r.fullPaise?.let { BigDecimal.valueOf(it).movePointLeft(2) } ?: "")
+                put("person", r.person)
+                put("owed", if (r.owedPaise > 0) BigDecimal.valueOf(r.owedPaise).movePointLeft(2) else if (r.fullPaise != null && r.person.isNotEmpty()) 0 else "")
+                put("holding", if (r.holdingPaise > 0) BigDecimal.valueOf(r.holdingPaise).movePointLeft(2) else "")
+                put("link", r.linkId ?: "")
+                put("dir", r.direction)
+                put("owner", owner)
+                put("bal", r.balancePaise?.let { BigDecimal.valueOf(it).movePointLeft(2) } ?: "")
+                put("limit", r.limitPaise?.let { BigDecimal.valueOf(it).movePointLeft(2) } ?: "")
+                put("pair", r.pairId ?: "")
+            }
+        }
+        val hashes = built.associate { (r, o) -> r.key to fingerprint(o.toString()) }
+        val changedRows = built.filter { (r, _) -> lastHash[r.key] != hashes[r.key] || r.prev == null }
+        val unchanged = built.filter { (r, _) -> lastHash[r.key] == hashes[r.key] && r.prev != null }
         val body = JSONObject().apply {
             put("key", plan.syncKey())
             put("rows", JSONArray().apply {
-                out.rows.forEach { r ->
-                    put(JSONObject().apply {
-                        put("k", r.key)
-                        put("date", r.date)
-                        put("account", r.account)
-                        put("description", r.description)
-                        put("amount", BigDecimal.valueOf(r.amountPaise).movePointLeft(2))
-                        put("category", r.category)
-                        put("minor", r.minor)
-                        put("major", r.major)
-                        put("confirmed", r.confirmed)
-                        put("full", r.fullPaise?.let { BigDecimal.valueOf(it).movePointLeft(2) } ?: "")
-                        put("person", r.person)
-                        put("owed", if (r.owedPaise > 0) BigDecimal.valueOf(r.owedPaise).movePointLeft(2) else if (r.fullPaise != null && r.person.isNotEmpty()) 0 else "")
-                        put("holding", if (r.holdingPaise > 0) BigDecimal.valueOf(r.holdingPaise).movePointLeft(2) else "")
-                        put("link", r.linkId ?: "")
-                        put("dir", r.direction)
-                        put("owner", owner)
-                        put("bal", r.balancePaise?.let { BigDecimal.valueOf(it).movePointLeft(2) } ?: "")
-                        put("limit", r.limitPaise?.let { BigDecimal.valueOf(it).movePointLeft(2) } ?: "")
-                        put("prev", r.prev ?: JSONObject.NULL)
-                        put("pair", r.pairId ?: "")
-                    })
-                }
+                changedRows.forEach { (r, o) -> put(JSONObject(o.toString()).put("prev", r.prev ?: JSONObject.NULL)) }
             })
+            put("known", JSONObject().apply { unchanged.forEach { (r, _) -> put(r.key, synced[r.key] ?: r.category) } })
             put("remove", JSONArray(out.remove))
             // The Categories tab has no majors yet (first sync after 0.1.12): offer the starter tree.
             if (snap.categories.none { it.major.isNotBlank() }) {
@@ -128,12 +136,20 @@ object SheetSyncClient {
             }
         }
         val notes = SheetSync.incoming(changed, classified, snap.notes)
-        val sent = out.rows.associate { it.key to (changed[it.key] ?: it.category) }
-        plan.applySync(notes, sent, out.remove)
+        // Rows not sent keep what the app last sent unless the Sheet changed them.
+        val sent = changedRows.associate { (r, _) -> r.key to (changed[r.key] ?: r.category) } +
+            unchanged.associate { (r, _) -> r.key to (changed[r.key] ?: synced[r.key] ?: r.category) }
+        // An older script ignores "known" and never reports v: send everything again next time.
+        val fast = res.optInt("v") >= 2
+        val kept = (changedRows + unchanged).associate { (r, _) -> r.key to (if (fast && changed[r.key] == null) hashes[r.key] else null) }
+        plan.applySync(notes, sent, out.remove, kept)
         plan.setCategories(cats)
         plan.setSetting(PlanStore.LAST_SYNC, Instant.now().toString())
         return Result(res.optInt("added"), res.optInt("updated"), res.optInt("removed"), notes.size, cats.size)
     }
+
+    private fun fingerprint(s: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }.take(32)
 
     // ---------- signed in with Google: the app writes to its own sheet ----------
 
@@ -322,7 +338,7 @@ function doPost(e) {
     const at = {};
     data.forEach((r, i) => { const k = String(r[col['Dedupe key']] || ''); if (k) at[k] = i; });
     const fmt = v => v instanceof Date ? Utilities.formatDate(v, tz, 'yyyy-MM-dd') : String(v);
-    const changed = {}, appends = [];
+    const changed = {}, appends = [], dirty = {};
     let added = 0, updated = 0, removed = 0;
     (req.rows || []).forEach(r => {
       const i = at[r.k];
@@ -349,12 +365,25 @@ function doPost(e) {
         if (fmt(line[col[h]]) !== String(want[h])) { line[col[h]] = want[h]; diff = true; }
       });
       if (i == null) { appends.push(line); added++; }
-      else if (diff) { sh.getRange(i + 2, 1, 1, head.length).setValues([line]); updated++; }
+      else if (diff) { data[i] = line; dirty[i] = true; updated++; }
     });
+    // Rows the app didn't resend: only check whether the category was edited here.
+    Object.keys(req.known || {}).forEach(k => {
+      const i = at[k];
+      if (i == null) return;
+      const s = joinCat(data[i][col['Major']], data[i][col['Category']]);
+      if (s !== req.known[k]) changed[k] = s;
+    });
+    // One write for the span of changed rows instead of one per row.
+    const idx = Object.keys(dirty).map(Number);
+    if (idx.length) {
+      const lo = Math.min.apply(null, idx), hi = Math.max.apply(null, idx);
+      sh.getRange(lo + 2, 1, hi - lo + 1, head.length).setValues(data.slice(lo, hi + 1));
+    }
     if (appends.length) sh.getRange(n + 2, 1, appends.length, head.length).setValues(appends);
     const gone = (req.remove || []).map(k => at[k]).filter(i => i != null).sort((a, b) => b - a);
     gone.forEach(i => { sh.deleteRow(i + 2); removed++; });
-    return out({ ok: true, added, updated, removed, changed, categories: categories(ss, sh, col, req.seed) });
+    return out({ ok: true, v: 2, added, updated, removed, changed, categories: categories(ss, sh, col, req.seed) });
   } finally {
     lock.releaseLock();
   }

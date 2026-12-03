@@ -83,9 +83,13 @@ object SmsParser {
             SmsTxn("ICICI", PREPAID_CARD, g[2].takeLast(4), date(g[3]), DEBIT, paise(g[1]), paise(g[5]),
                 counterparty = g[4], channel = "CARD")
         },
-        Template(ICICI, "(.+?) refund of Rs\\.? $A credited to your ICICI Bank Credit Card XX(\\d+) on (\\S+?)\\.?$") { g, _ ->
+        Template(ICICI, "(.+?) refund of Rs\\.? $A credited to (?:your )?ICICI Bank Credit Card XX(\\d+) on (\\S+?)\\.?(?:\\s|$)") { g, _ ->
             SmsTxn("ICICI", CREDIT_CARD, g[3].takeLast(4), date(g[4]), CREDIT, paise(g[2]),
                 counterparty = clean(g[1].substringAfterLast(". ")), channel = "REFUND")
+        },
+        Template(ICICI, "Payment of Rs\\.? ?$A has been received on your ICICI Bank Credit Card XX(\\d+)(?: through .+?)? on (\\S+?)\\.?(?:\\s|$)") { g, _ ->
+            SmsTxn("ICICI", CREDIT_CARD, g[2].takeLast(4), date(g[3]), CREDIT, paise(g[1]),
+                counterparty = "Card bill payment", channel = "PAYMENT", isCardBillPayment = true)
         },
         Template(ICICI, "ICICI Bank Prepaid Card XX(\\d+) is now active and loaded with Rs\\.? $A\\. The Available Balance is Rs\\.? $A") { g, received ->
             SmsTxn("ICICI", PREPAID_CARD, g[1].takeLast(4), received, CREDIT, paise(g[2]), paise(g[3]),
@@ -194,6 +198,11 @@ object SmsParser {
                 counterparty = g[3], channel = "CARD")
         },
 
+        Template(AMEX, "a payment of INR $A was received on your Amex Card (?:ending )?\\*?(\\d+) on (\\d{2}/\\d{2}/\\d{4})") { g, _ ->
+            SmsTxn("AMEX", CREDIT_CARD, g[2].takeLast(4), date(g[3]), CREDIT, paise(g[1]),
+                counterparty = "Card bill payment", channel = "PAYMENT", isCardBillPayment = true)
+        },
+
         // ---------- Bank of Baroda card ----------
         Template(BOB, "INR $A is spent on your BOBCARD ending (\\d+) at (.+?) on (\\d{2}-\\d{2}-\\d{4})") { g, _ ->
             val upi = g[3].startsWith("Upi-", ignoreCase = true)
@@ -230,6 +239,7 @@ object SmsParser {
         IgnoreRule(ICICI, "has been credited to the beneficiary account", "NEFT confirmation (already counted as a debit)"),
         IgnoreRule(SBI, "bill (?:for|of) .*(?:is due|is generated)|Bill of .* is generated", "mutual fund bill reminder"),
         IgnoreRule(INDUSIND, "EMI option", "EMI offer"),
+        IgnoreRule(null, "(?:Pay )?Total Amount Due of .* (?:by|before) |Minimum Amount Due of .* by ", "card bill due reminder"),
         IgnoreRule(null, "requested for|requesting a payment|To make a payment|complete your .* transaction|Pay now|click on the link", "payment request link"),
     )
 

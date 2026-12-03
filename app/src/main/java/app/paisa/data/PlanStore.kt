@@ -169,13 +169,22 @@ class PlanStore private constructor(private val paisa: PaisaDb) {
         buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) }
     }
 
-    /** Saves notes from the Sheet and the new sync state in one go. */
-    fun applySync(notes: Map<String, RowNote>, sent: Map<String, String>, removed: List<String>) {
+    /** Fingerprint of each row as last sent, by dedupe key (rows sent by an older script have none). */
+    fun sentHashes(): Map<String, String> = db.query("SELECT dedupe_key, sent_hash FROM sync_state WHERE sent_hash IS NOT NULL").use { c ->
+        buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) }
+    }
+
+    /** Saves notes from the Sheet and the new sync state in one go. [hashes] holds each sent row's fingerprint (null: send it again next time). */
+    fun applySync(notes: Map<String, RowNote>, sent: Map<String, String>, removed: List<String>, hashes: Map<String, String?> = emptyMap()) {
         db.beginTransaction()
         try {
             notes.forEach { (k, n) -> setNote(k, n) }
             sent.forEach { (k, v) ->
-                db.insert("sync_state", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply { put("dedupe_key", k); put("category", v) })
+                db.insert("sync_state", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
+                    put("dedupe_key", k); put("category", v)
+                    val h = hashes[k]
+                    if (h != null) put("sent_hash", h) else putNull("sent_hash")
+                })
             }
             removed.forEach { db.delete("sync_state", "dedupe_key = ?", arrayOf(it)) }
             db.setTransactionSuccessful()
