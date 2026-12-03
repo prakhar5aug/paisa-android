@@ -103,7 +103,8 @@ object Ledger {
         val rows = parsed.map { (t, sms, key) -> LedgerRow(t, sms.rawId, sms.receivedAt, classified.getValue(key)) }
         return LedgerSnapshot(
             rows = rows.sortedWith(compareByDescending<LedgerRow> { it.txn.date }.thenByDescending { it.receivedAt }),
-            unrecognised = unrecognised.sortedByDescending { it.receivedAt },
+            // The same SMS can be stored twice (live receiver and inbox scan): list it once.
+            unrecognised = unrecognised.sortedByDescending { it.receivedAt }.distinctBy { it.sender.takeLast(6).uppercase() to it.body.trim() },
             ignoredCount = ignored,
             duplicateCount = duplicates,
             categories = categories,

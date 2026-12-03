@@ -106,7 +106,7 @@ class PaisaDb private constructor(context: Context, plain: Boolean) {
         }.onFailure { CrashLog.record(context, it) }
     }
 
-    private object Schema : SupportSQLiteOpenHelper.Callback(5) {
+    private object Schema : SupportSQLiteOpenHelper.Callback(6) {
         override fun onCreate(db: SupportSQLiteDatabase) {
             db.execSQL(
                 """
@@ -144,7 +144,14 @@ class PaisaDb private constructor(context: Context, plain: Boolean) {
                 db.execSQL("DROP TABLE category_v3")
             }
             // The category last sent to the Sheet for each row, to spot edits made in the Sheet.
-            db.execSQL("CREATE TABLE IF NOT EXISTS sync_state (dedupe_key TEXT PRIMARY KEY, category TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS sync_state (dedupe_key TEXT PRIMARY KEY, category TEXT NOT NULL, sent_hash TEXT)")
+            // 0.1.20: a fingerprint of the row as last sent, so unchanged rows are not sent again.
+            val hasHash = db.query("PRAGMA table_info(sync_state)").use { c ->
+                var found = false
+                while (c.moveToNext()) if (c.getString(c.getColumnIndexOrThrow("name")) == "sent_hash") found = true
+                found
+            }
+            if (!hasHash) db.execSQL("ALTER TABLE sync_state ADD COLUMN sent_hash TEXT")
             // Other people's shares of a split spend.
             db.execSQL("CREATE TABLE IF NOT EXISTS split_share (dedupe_key TEXT NOT NULL, person TEXT NOT NULL, paise INTEGER NOT NULL, PRIMARY KEY (dedupe_key, person))")
             // A credit linked as someone paying back their share.

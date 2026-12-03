@@ -360,4 +360,27 @@ class SmsParserTest {
         val r = SmsParser.parse("AD-HDFCBK-S", "Your HDFC Bank account has something new worth Rs 10 today", received)
         assertEquals(ParseResult.Unrecognised, r)
     }
+
+    @Test fun iciciCardRefundWithRevisedDue() = check(
+        "BP-ICICIT-S",
+        "DECIFER FINTECH SOLUT refund of Rs 2,065.00 credited to ICICI Bank Credit Card XX6002 on 29-NOV-26. Revised total due Rs 23,751.12, minimum due Rs .00",
+        "ICICI", CREDIT_CARD, "6002", "2026-11-29", CREDIT, 206_500, counterparty = "DECIFER FINTECH SOLUT",
+    )
+
+    @Test fun iciciCardBbpsPayment() {
+        val t = (SmsParser.parse("AX-ICICIT-S", "Payment of Rs 25,816.12 has been received on your ICICI Bank Credit Card XX2009 through Bharat Bill Payment System on 01-DEC-26.", LocalDate.of(2026, 12, 1)) as ParseResult.Txn).txn
+        assertEquals("2009", t.last4); assertEquals(CREDIT, t.direction); assertEquals(2_581_612L, t.amountPaise)
+        assertEquals(LocalDate.of(2026, 12, 1), t.date); assertEquals(true, t.isCardBillPayment)
+    }
+
+    @Test fun amexPaymentReceived() {
+        val t = (SmsParser.parse("VA-AMEXIN-S", "Dear Customer, a payment of INR 13,560.00 was received on your Amex Card 1004 on 30/11/2026. It may take 24-48 hours for your payment to be credited. Thank you.", LocalDate.of(2026, 11, 30)) as ParseResult.Txn).txn
+        assertEquals("1004", t.last4); assertEquals(CREDIT, t.direction); assertEquals(1_356_000L, t.amountPaise)
+        assertEquals(LocalDate.of(2026, 11, 30), t.date); assertEquals(true, t.isCardBillPayment)
+    }
+
+    @Test fun cardDueReminderIsIgnored() {
+        val r = SmsParser.parse("AX-ICICIT-S", "Pay Total Amount Due of Rs 11,023.00 or Minimum Amount Due of Rs 560.00 by 08-Dec-26 towards ICICI Bank Credit Card XX4008. Delay/Non-payment is reported to Credit Bureaus. Ignore if paid.", LocalDate.of(2026, 12, 1))
+        assertTrue(r is ParseResult.Ignored)
+    }
 }
