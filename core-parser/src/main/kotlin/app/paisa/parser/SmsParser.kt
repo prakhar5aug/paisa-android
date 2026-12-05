@@ -173,6 +173,11 @@ object SmsParser {
             SmsTxn("SBI", ACCOUNT, g[1].takeLast(4), date(g[5]), if (g[2].equals("debit", true)) DEBIT else CREDIT,
                 paise(g[4]), paise(g[6]), counterparty = g[3].ifEmpty { null }, channel = "NACH")
         },
+        // UPI and account transfers: "your A/c X2708-credited by Rs.20000 on 04Dec26 transfer from NAME Ref No 801..."
+        Template(SBI, "A/c X*(\\d+)-? ?(credited|debited) by Rs\\.? ?$A on (\\S+) (?:transfer )?(?:from|to) (.+?) Ref No (\\d+)") { g, _ ->
+            SmsTxn("SBI", ACCOUNT, g[1].takeLast(4), date(g[4]), if (g[2].equals("debited", true)) DEBIT else CREDIT,
+                paise(g[3]), counterparty = g[5].trim(), reference = g[6], channel = "TRANSFER")
+        },
         Template(SBI, "Your A/C X*(\\d+) Credited INR $A on (\\S+) -(.+?)\\. Avl Bal INR $A") { g, _ ->
             SmsTxn("SBI", ACCOUNT, g[1].takeLast(4), date(g[3]), CREDIT, paise(g[2]), paise(g[5]),
                 counterparty = g[4].substringAfter(" from ").trim(), channel = "TRANSFER")
@@ -245,7 +250,7 @@ object SmsParser {
 
     /** Parses one SMS. [received] is the SMS arrival date, used when the text has no date. */
     fun parse(sender: String, body: String, received: LocalDate): ParseResult {
-        val header = SenderFilter.dltHeader(sender) ?: return ParseResult.Ignored("not a commercial sender")
+        val header = SenderFilter.dltHeader(sender)?.let(::canonical) ?: return ParseResult.Ignored("not a commercial sender")
         val text = normalise(body)
         for (t in templates) {
             if (header !in t.senders) continue
@@ -260,7 +265,27 @@ object SmsParser {
             if (r.regex.containsMatchIn(text)) return ParseResult.Ignored(r.reason)
         }
         if (header in INVESTMENT_SENDERS) return ParseResult.Ignored("investment update")
-        return if (header in BANK_SENDERS) ParseResult.Unrecognised else ParseResult.Ignored("merchant or service message")
+        if (header in BANK_SENDERS) return ParseResult.Unrecognised
+        // An unknown sender that still talks about an account or card number is shown for review, so a new
+        // bank header never makes a transaction disappear silently.
+        if (MoneySmsDetector.isTransaction(sender, body) && ACCOUNT_MENTION.containsMatchIn(text)) return ParseResult.Unrecognised
+        return ParseResult.Ignored("merchant or service message")
+    }
+
+    private val ACCOUNT_MENTION = Regex("\\b(?:a/c|acct|account|card)(?: no\\.?)? ?(?:ending ?)?[xX*]+ ?\\d{3,}", RegexOption.IGNORE_CASE)
+
+    /**
+     * Banks send from many DLT headers (SBI alone uses SBIINB, SBIUPI, CBSSBI, ATMSBI and more), so any header
+     * naming a known bank is mapped to that bank's main header before templates are matched.
+     */
+    private fun canonical(header: String): String = when {
+        header in INVESTMENT_SENDERS -> header
+        header in BANK_SENDERS -> header
+        "SBI" in header -> "SBIINB"
+        "ICICI" in header -> "ICICIB"
+        "HDFC" in header -> "HDFCBK"
+        "AXIS" in header -> "AXISBK"
+        else -> header
     }
 
     // ---------- helpers ----------
@@ -289,7 +314,7 @@ object SmsParser {
         listOf("UPI", "NEFT", "IMPS", "RTGS", "ACH", "NACH").firstOrNull { info.contains(it, ignoreCase = true) }
 
     private val datePatterns: List<DateTimeFormatter> = listOf(
-        "dd-MMM-yy", "d-MMM-yy", "dd-MMM-yyyy", "dd/MMM/yyyy",
+        "dd-MMM-yy", "d-MMM-yy", "ddMMMyy", "dd-MMM-yyyy", "dd/MMM/yyyy",
         "dd/MM/yyyy", "d/M/yyyy", "dd/MM/yy",
         "dd-MM-yyyy", "d-M-yyyy", "dd-MM-yy",
         "yyyy-MM-dd", "d MMMM yyyy", "d MMM yyyy",

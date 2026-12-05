@@ -20,8 +20,9 @@ class SenderFilter(accounts: List<Account>) {
     enum class Verdict { KEEP, DROP_UNKNOWN_SENDER, DROP_OTP, DROP_PROMO }
 
     companion object {
-        // Indian commercial SMS arrive as XX-HEADER or XX-HEADER-S/T/P/G (DLT suffix).
-        private val DLT = Regex("^[A-Z]{2}-([A-Z0-9]{6})(?:-([STPG]))?$")
+        // Indian commercial SMS arrive as XX-HEADER or XX-HEADER-S/T/P/G (DLT suffix). Some phones and
+        // roaming carriers drop the XX- prefix, so a bare 6-character header with a letter is accepted too.
+        private val DLT = Regex("^(?:[A-Z]{2}-)?((?=[A-Z0-9]*[A-Z])[A-Z0-9]{6})(?:-([STPG]))?$")
 
         /** Extracts the 6-character header from a DLT sender, or null for phone numbers and others. */
         fun dltHeader(sender: String): String? =

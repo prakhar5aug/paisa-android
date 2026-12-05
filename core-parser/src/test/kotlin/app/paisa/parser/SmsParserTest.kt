@@ -239,6 +239,25 @@ class SmsParserTest {
         "SBI", ACCOUNT, "7777", "2025-09-09", DEBIT, 175_000, counterparty = "A/c XX888", reference = "500000000001", channel = "IMPS",
     )
 
+    // Reported missing on 2026-12-04: SBI sends UPI/transfer credits from a header the parser didn't know,
+    // with the amount glued to the account ("X2708-credited") and a ddMMMyy date.
+    @Test fun sbiTransferCreditFromNewHeader() = check(
+        "JD-SBIUPI-S",
+        "Dear SBI User, your A/c X7777-credited by Rs.20000 on 04Dec26 transfer from RAVI  KUMAR Ref No 800000000001 -SBI",
+        "SBI", ACCOUNT, "7777", "2026-12-04", CREDIT, 2_000_000, counterparty = "RAVI KUMAR", reference = "800000000001", channel = "TRANSFER",
+    )
+
+    @Test fun sbiTransferDebitWithoutPrefix() = check(
+        "SBIUPI",
+        "Dear SBI User, your A/c X7777-debited by Rs.150.50 on 03Dec26 transfer to TEA STALL Ref No 800000000002 -SBI",
+        "SBI", ACCOUNT, "7777", "2026-12-03", DEBIT, 15_050, counterparty = "TEA STALL", reference = "800000000002", channel = "TRANSFER",
+    )
+
+    @Test fun unknownBankAccountSmsGoesToReview() {
+        val r = SmsParser.parse("AD-NEWBNK-S", "Your A/c XX4321 is credited with Rs 900.00 on 02-12-2026 by NEFT", received)
+        assertEquals(ParseResult.Unrecognised, r)
+    }
+
     @Test fun sbiNachDebit() = check(
         "VK-CBSSBI-S",
         "Dear Customer, Your A/C XXXXX947777 has a debit by NACH of Rs 5,000.00 on 15/01/26. Avl Bal Rs 1,10,789.14. Download YONO - SBI",

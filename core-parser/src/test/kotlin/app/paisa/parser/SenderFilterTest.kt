@@ -14,7 +14,9 @@ class SenderFilterTest {
     @Test fun extractsHeaderWithAndWithoutSuffix() {
         assertEquals("TESTBK", SenderFilter.dltHeader("AX-TESTBK"))
         assertEquals("TESTBK", SenderFilter.dltHeader("jd-testbk-s"))
+        assertEquals("TESTBK", SenderFilter.dltHeader("TESTBK"))
         assertNull(SenderFilter.dltHeader("+919800000000"))
+        assertNull(SenderFilter.dltHeader("575758"))
     }
 
     @Test fun keepsTransactionFromKnownSender() {
