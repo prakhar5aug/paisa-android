@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
@@ -45,10 +46,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 
-/** Wealth still lives in the Google Sheet and web dashboard; spending and budgets are in the app. */
+/** Ledger from SMS, Dashboard for spending and budgets, Wealth for balances, savings and loans. */
 private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
     LEDGER("ledger", "Ledger", Icons.AutoMirrored.Outlined.ReceiptLong),
     DASHBOARD("dashboard", "Dashboard", Icons.Outlined.Dashboard),
+    WEALTH("wealth", "Wealth", Icons.Outlined.AccountBalance),
     SETTINGS("settings", "Settings", Icons.Outlined.Settings),
 }
 
@@ -127,6 +129,7 @@ private fun MainTabs(sample: Boolean) {
                     when (tab) {
                         Tab.LEDGER -> LedgerScreen()
                         Tab.DASHBOARD -> DashboardScreen(onOpenLedger = { go(Tab.LEDGER) })
+                        Tab.WEALTH -> WealthScreen()
                         Tab.SETTINGS -> SettingsScreen()
                     }
                 }
