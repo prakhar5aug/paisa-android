@@ -72,7 +72,7 @@ class WealthScreenTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Net worth").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("My EPF (EPF)").performScrollTo().assertExists()
         compose.onNodeWithText("Car loan").performScrollTo().assertExists()
-        compose.onNodeWithText("₹12,242").assertExists() // the Equitas balance from SMS
-        compose.onNodeWithText("₹1,62,242").assertExists() // 12,242 + 2,00,000 - 50,000
+        compose.onNodeWithText(rupeesRound(12_242_00)).assertExists() // the Equitas balance from SMS
+        compose.onNodeWithText(rupeesRound((12_242 + 2_00_000 - 50_000) * 100L)).assertExists()
     }
 }
