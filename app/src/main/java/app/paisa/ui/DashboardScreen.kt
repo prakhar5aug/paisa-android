@@ -50,14 +50,28 @@ import app.paisa.budget.Budget
 import app.paisa.budget.BudgetStatus
 import app.paisa.budget.CategoryTree
 import app.paisa.budget.Dashboard
+import app.paisa.budget.Insights
 import app.paisa.data.PlanStore
+import app.paisa.data.policies
+import app.paisa.data.salaryEarly
+import app.paisa.data.setSalaryEarly
+import androidx.compose.material3.Switch
+import app.paisa.data.sensitivity
+import app.paisa.data.setPolicies
+import app.paisa.data.setSensitivity
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 
-/** Money in and out for a month, budgets, and spends by category over the last six months. */
+/** Money in and out for a month, pace, budgets with signals, yearly policies, spends by category, and flows by account. */
 @Composable
 fun DashboardScreen(onOpenLedger: () -> Unit) {
     val context = LocalContext.current
@@ -66,7 +80,17 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     val snap = rememberSnapshot(bump) { error = it }
     var budgets by remember { mutableStateOf<List<Budget>>(emptyList()) }
-    LaunchedEffect(bump) { budgets = withContext(Dispatchers.IO) { PlanStore.get(context).budgets() } }
+    var policies by remember { mutableStateOf<List<Insights.Policy>>(emptyList()) }
+    var sens by remember { mutableStateOf(Insights.Sensitivity.NORMAL) }
+    var salaryEarly by remember { mutableStateOf(true) }
+    LaunchedEffect(bump) {
+        withContext(Dispatchers.IO) {
+            val plan = PlanStore.get(context)
+            budgets = plan.budgets(); policies = plan.policies(); sens = plan.sensitivity(); salaryEarly = plan.salaryEarly()
+        }
+    }
+    fun save(block: PlanStore.() -> Unit) = scope.launch { withContext(Dispatchers.IO) { PlanStore.get(context).block() }; bump++ }
+    var policyAt by remember { mutableStateOf<Int?>(null) } // index being edited, -1 for a new one
     val thisMonth = YearMonth.now()
     var month by remember { mutableStateOf(thisMonth) }
     var editing by remember { mutableStateOf(false) }
@@ -95,18 +119,24 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
         }
         val rows = snap.rows.map { it.c }
 
-        val io = Dashboard.inOut(rows, month)
+        val io = Dashboard.inOut(rows, month, salaryEarly)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Figure("Money in", io.inPaise, Modifier.weight(1f)) { open(monthRange(month), CategoryFilter.MoneyIn) }
             Figure("Money out", io.outPaise, Modifier.weight(1f)) { open(monthRange(month), CategoryFilter.Spends) }
             Figure("Difference", io.netPaise, Modifier.weight(1f), onClick = null)
         }
         Text(
-            "Moves between your accounts, card bills, pass-through money and repayments count on neither side.",
+            "Moves between your accounts, card bills, pass-through money and repayments count on neither side." +
+                if (salaryEarly) " Salary received in the last 7 days of a month counts for the next month." else "",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp),
         )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Count late-month salary in the next month", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            Switch(checked = salaryEarly, onCheckedChange = { on -> salaryEarly = on; save { setSalaryEarly(on) } })
+        }
+        if (month == thisMonth) Insights.pace(rows, budgets, LocalDate.now())?.let { PaceCard(it) }
 
         Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Budgets", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -120,7 +150,60 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        statuses.forEach { s -> BudgetLine(s) { open(if (s.budget.yearly) DateRange.Custom(month.withMonth(1).atDay(1), month.atEndOfMonth()) else monthRange(month), CategoryFilter.Major(s.budget.major)) } }
+        if (statuses.any { !it.budget.yearly }) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Signals", style = MaterialTheme.typography.bodySmall)
+                Insights.Sensitivity.entries.forEach { o ->
+                    FilterChip(selected = sens == o, onClick = { sens = o; save { setSensitivity(o) } }, label = { Text(o.label) })
+                }
+            }
+        }
+        // Signals look back up to 12 months, but not before the first SMS.
+        val first = rows.minOfOrNull { YearMonth.from(it.txn.date) } ?: month
+        val from = maxOf(first, month.minusMonths(11))
+        statuses.forEach { s ->
+            val advice = if (s.budget.yearly || month < first) null else Insights.advise(Insights.history(rows, s.budget.major, from, month), s.budget.paise, sens)
+            BudgetLine(
+                s, advice,
+                onApply = { v -> save { setBudgets(budgets.map { if (it == s.budget) it.copy(paise = v) else it }) } },
+            ) { open(if (s.budget.yearly) DateRange.Custom(month.withMonth(1).atDay(1), month.atEndOfMonth()) else monthRange(month), CategoryFilter.Major(s.budget.major)) }
+        }
+
+        Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Yearly policies", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = { policyAt = -1 }) { Text("Add policy") }
+        }
+        if (policies.isEmpty()) {
+            Text(
+                "Add yearly payments like health or term insurance to see when each is due and how much to keep aside.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        val today = LocalDate.now()
+        policies.withIndex().sortedBy { Insights.nextDue(it.value, today) }.forEach { (i, p) ->
+            Row(Modifier.fillMaxWidth().clickable { policyAt = i }.padding(vertical = 6.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(p.name, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "${rupeesRound(p.premiumPaise)} due ${monthLabel(Insights.nextDue(p, today))}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(rupeesRound(Insights.setAside(p, today)), style = MaterialTheme.typography.bodyMedium)
+                    Text("kept aside by now", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        if (policies.isNotEmpty()) {
+            Text(
+                "Keep aside ${rupeesRound(policies.sumOf { it.premiumPaise } / 12)} a month for these.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         Text("Spending by category", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
         val months = Dashboard.months(month, 6)
@@ -145,6 +228,35 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 8.dp),
         )
+
+        Text("Money in and out by account", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+        val accounts = Insights.accounts(rows, month).filter { it.inPaise > 0 || it.outPaise > 0 }
+        if (accounts.isEmpty()) {
+            Text("Nothing moved in ${monthLabel(month)}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        accounts.forEach { a ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Text(a.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("in ${rupeesRound(a.inPaise)}  ·  out ${rupeesRound(a.outPaise)}", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Text(
+            "Includes moves between your own accounts, so you can see each month's transfers from your salary account.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(vertical = 8.dp),
+        )
+    }
+
+    policyAt?.let { at ->
+        PolicyEditor(
+            policies.getOrNull(at),
+            onDismiss = { policyAt = null },
+            onDelete = { policyAt = null; save { setPolicies(policies.filterIndexed { i, _ -> i != at }) } },
+        ) { p ->
+            policyAt = null
+            save { setPolicies(if (at < 0) policies + p else policies.mapIndexed { i, o -> if (i == at) p else o }) }
+        }
     }
 
     if (editing) {
@@ -170,7 +282,7 @@ private fun Figure(label: String, paise: Long, modifier: Modifier, onClick: (() 
 }
 
 @Composable
-private fun BudgetLine(s: BudgetStatus, onClick: () -> Unit) {
+private fun BudgetLine(s: BudgetStatus, advice: Insights.Advice?, onApply: (Long) -> Unit, onClick: () -> Unit) {
     val over = s.leftPaise < 0
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp)) {
         Row {
@@ -192,7 +304,87 @@ private fun BudgetLine(s: BudgetStatus, onClick: () -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (advice != null) {
+            val warn = advice.signal in setOf(Insights.Signal.CONTROL, Insights.Signal.SPIKE, Insights.Signal.RAISE)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${advice.text} · ${advice.detail}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                advice.suggestPaise?.let { v -> TextButton(onClick = { onApply(v) }) { Text("Apply") } }
+            }
+        }
     }
+}
+
+/** This month's spends in monthly-budgeted groups, day by day, against an even line to the budget. */
+@Composable
+private fun PaceCard(p: Insights.Pace) {
+    val ink = MaterialTheme.colorScheme.primary
+    val even = MaterialTheme.colorScheme.outline
+    val over = p.projectedPaise > p.budgetPaise
+    Card(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Text("${rupeesRound(p.spentPaise)} in ${p.day} day${if (p.day > 1) "s" else ""}", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "On pace for ${rupeesRound(p.projectedPaise)} by month end, against ${rupeesRound(p.budgetPaise)} budgeted",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Canvas(Modifier.fillMaxWidth().height(72.dp).padding(top = 8.dp)) {
+                val top = maxOf(p.budgetPaise, p.projectedPaise, 1L).toFloat()
+                fun x(day: Int) = size.width * day / p.days
+                fun y(v: Long) = size.height * (1 - v / top)
+                drawLine(even, Offset(0f, size.height), Offset(size.width, y(p.budgetPaise)), strokeWidth = 2f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f)))
+                val path = Path().apply {
+                    moveTo(0f, size.height)
+                    p.cumulative.forEachIndexed { i, v -> lineTo(x(i + 1), y(v)) }
+                }
+                drawPath(path, ink, style = Stroke(width = 4f))
+            }
+            Text("Dashed line: an even spend to the budget.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+private val MONTHS = java.time.Month.entries.map { it.getDisplayName(java.time.format.TextStyle.SHORT, IN) }
+
+@Composable
+private fun PolicyEditor(current: Insights.Policy?, onDismiss: () -> Unit, onDelete: () -> Unit, onSave: (Insights.Policy) -> Unit) {
+    var name by remember { mutableStateOf(current?.name.orEmpty()) }
+    var amount by remember { mutableStateOf(current?.let { typedRupees(it.premiumPaise) }.orEmpty()) }
+    var due by remember { mutableIntStateOf(current?.dueMonth ?: YearMonth.now().monthValue) }
+    val paise = parseRupees(amount)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (current == null) "Add policy" else "Policy") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(name, { name = it }, label = { Text("Name, e.g. Health insurance") }, singleLine = true)
+                OutlinedTextField(
+                    amount, { amount = it }, label = { Text("Yearly premium") }, prefix = { Text("₹") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                Text("Due month", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    MONTHS.forEachIndexed { i, m -> FilterChip(selected = due == i + 1, onClick = { due = i + 1 }, label = { Text(m) }) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = name.isNotBlank() && paise != null && paise > 0, onClick = { onSave(Insights.Policy(name.trim(), paise!!, due)) }) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                if (current != null) TextButton(onClick = onDelete) { Text("Delete") }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
 }
 
 private val NAME_W = 150.dp
