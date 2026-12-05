@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Settings
@@ -44,9 +45,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 
-/** The app only collects: budgets and wealth live in the Google Sheet and web dashboard. */
+/** Wealth still lives in the Google Sheet and web dashboard; spending and budgets are in the app. */
 private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
     LEDGER("ledger", "Ledger", Icons.AutoMirrored.Outlined.ReceiptLong),
+    DASHBOARD("dashboard", "Dashboard", Icons.Outlined.Dashboard),
     SETTINGS("settings", "Settings", Icons.Outlined.Settings),
 }
 
@@ -99,6 +101,11 @@ private fun MainTabs(sample: Boolean) {
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
+    fun go(tab: Tab) = nav.navigate(tab.route) {
+        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
     Scaffold(
         topBar = { if (sample) SampleBanner() },
         bottomBar = {
@@ -106,13 +113,7 @@ private fun MainTabs(sample: Boolean) {
                 Tab.entries.forEach { tab ->
                     NavigationBarItem(
                         selected = current == tab.route,
-                        onClick = {
-                            nav.navigate(tab.route) {
-                                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        onClick = { go(tab) },
                         icon = { Icon(tab.icon, contentDescription = null) },
                         label = { Text(tab.label) },
                     )
@@ -125,6 +126,7 @@ private fun MainTabs(sample: Boolean) {
                 composable(tab.route) {
                     when (tab) {
                         Tab.LEDGER -> LedgerScreen()
+                        Tab.DASHBOARD -> DashboardScreen(onOpenLedger = { go(Tab.LEDGER) })
                         Tab.SETTINGS -> SettingsScreen()
                     }
                 }

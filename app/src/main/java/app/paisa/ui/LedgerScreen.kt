@@ -88,6 +88,10 @@ fun LedgerScreen() {
     var editing by remember { mutableStateOf<LedgerRow?>(null) }
     var syncing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(LedgerJump.pending) {
+        LedgerJump.pending?.let { (r, c) -> range = r; catFilter = c; showReview = false; showOwed = false; showHolding = false }
+        LedgerJump.pending = null
+    }
 
     fun scanInbox() {
         scope.launch {

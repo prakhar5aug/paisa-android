@@ -3,6 +3,7 @@ package app.paisa.data
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import app.paisa.budget.Budget
 import app.paisa.budget.CategoryDef
 import app.paisa.budget.PassLink
 import app.paisa.budget.RowNote
@@ -220,6 +221,18 @@ class PlanStore private constructor(private val paisa: PaisaDb) {
         db.delete("sync_state", null, null)
     }
 
+    /** Budgets set on the Dashboard tab, one per major. Kept only in the app. */
+    fun budgets(): List<Budget> = runCatching {
+        val a = org.json.JSONArray(setting(BUDGETS) ?: "[]")
+        (0 until a.length()).map { i -> a.getJSONObject(i).let { Budget(it.getString("major"), it.getLong("paise"), it.optBoolean("yearly")) } }
+    }.getOrDefault(emptyList())
+
+    fun setBudgets(list: List<Budget>) {
+        val a = org.json.JSONArray()
+        list.filter { it.paise > 0 }.forEach { a.put(org.json.JSONObject().put("major", it.major).put("paise", it.paise).put("yearly", it.yearly)) }
+        setSetting(BUDGETS, a.toString())
+    }
+
     /** Secret shared with the Sheet's sync script; made once per install. */
     fun syncKey(): String = setting(SYNC_KEY) ?: UUID.randomUUID().toString().replace("-", "").also { setSetting(SYNC_KEY, it) }
 
@@ -230,6 +243,7 @@ class PlanStore private constructor(private val paisa: PaisaDb) {
         const val SYNC_FROM = "sync_from"
         const val SMALL_UPI = "small_upi_paise"
         const val OWNER = "owner"
+        const val BUDGETS = "budgets"
 
         /** Set once the user's own Google Sheet was made by the app (signed in with Google). */
         const val SHEET_ID = "sheet_id"
