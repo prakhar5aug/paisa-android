@@ -1,11 +1,13 @@
 package app.paisa.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -73,7 +75,7 @@ fun WealthScreen() {
     val today = LocalDate.now()
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
-        Text("Wealth", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 12.dp))
+        Text("Wealth", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 20.dp))
         error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         if (snap == null) {
             Text("Reading your SMS…", style = MaterialTheme.typography.bodyMedium)
@@ -82,67 +84,86 @@ fun WealthScreen() {
         val accounts = Insights.accounts(snap.rows.map { it.c }, YearMonth.from(today))
         val banks = accounts.filter { !it.isCard && it.balancePaise != null }
         val nw = Wealth.netWorth(banks.sumOf { it.balancePaise!! }, assets, loans, today)
+        val retirement = assets.filter { it.kind.monthly }
+        val property = assets.filter { it.kind == AssetKind.PROPERTY }
+        val others = assets.filter { !it.kind.monthly && it.kind != AssetKind.PROPERTY }
 
-        Card(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-            Column(Modifier.padding(12.dp)) {
-                Text("Net worth", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(rupeesRound(nw.totalPaise), style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    "Banks ${rupeesRound(nw.bankPaise)} + other assets ${rupeesRound(nw.assetsPaise)} − loans ${rupeesRound(nw.loansPaise)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        // Hero: net worth, then one bar showing what it is made of.
+        Column(Modifier.padding(vertical = 16.dp)) {
+            Text("Net worth", style = MaterialTheme.typography.bodyMedium, color = muted())
+            Text(rupeesRound(nw.totalPaise), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+            if (nw.loansPaise > 0) Text("after ${rupeesRound(nw.loansPaise)} of loans", style = MaterialTheme.typography.bodySmall, color = muted())
         }
+        val c = MaterialTheme.colorScheme
+        SplitBar(
+            listOf(
+                Triple("Bank accounts", nw.bankPaise, c.primary),
+                Triple("EPF, NPS, PPF", retirement.sumOf { it.estimate(today) }, c.tertiary),
+                Triple("Investments and other", others.sumOf { it.estimate(today) }, c.secondary),
+                Triple("Property", property.sumOf { it.estimate(today) }, c.primaryContainer),
+            ),
+        )
 
-        Section("Bank accounts")
-        if (banks.isEmpty()) Hint("Balances appear here once a bank SMS mentions one.")
-        banks.forEach { a -> Line(a.label, rupeesRound(a.balancePaise!!), "as of ${day(a.balanceOn!!)}") }
+        SectionTitle("Bank accounts")
+        if (banks.isEmpty()) Hint("Balances appear once a bank SMS mentions one.")
+        val topBank = banks.maxOfOrNull { it.balancePaise!! } ?: 1
+        banks.sortedByDescending { it.balancePaise }.forEach { a ->
+            BarRow(a.label, rupeesRound(a.balancePaise!!), a.balancePaise!!, topBank)
+            Text("as of ${day(a.balanceOn!!)}", style = MaterialTheme.typography.labelSmall, color = muted())
+        }
 
         val cards = accounts.filter { it.isCard }
         if (cards.isNotEmpty()) {
-            Section("Credit cards")
-            cards.forEach { c ->
-                Line(c.label, c.limitPaise?.let { rupeesRound(it) + " free" } ?: "–", "spent ${rupeesRound(c.outPaise)} this month")
+            SectionTitle("Credit cards")
+            cards.forEach { cd ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(cd.label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("spent ${rupeesRound(cd.outPaise)} this month", style = MaterialTheme.typography.bodySmall, color = muted())
+                    }
+                    Text(cd.limitPaise?.let { rupeesRound(it) + " free" } ?: "–", style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
 
-        Section("EPF, NPS and PPF", "Add") { assetEdit = null to AssetKind.EPF }
-        val retirement = assets.filter { it.kind.monthly }
-        if (retirement.isEmpty()) Hint("Add the balance from your passbook and its date, plus the monthly contribution. The app adds one contribution each month.")
+        SectionTitle("EPF, NPS and PPF", "Add") { assetEdit = null to AssetKind.EPF }
+        if (retirement.isEmpty()) Hint("Add the passbook balance with its date and the monthly contribution. One contribution is added each month.")
+        val topRet = retirement.maxOfOrNull { it.estimate(today) } ?: 1
         retirement.forEach { a ->
-            Line(
-                "${a.name} (${a.kind.label})", rupeesRound(a.estimate(today)),
-                "${rupeesRound(a.valuePaise)} on ${day(a.asOf)} + ${rupeesRound(a.monthlyPaise)} a month",
-            ) { assetEdit = a to a.kind }
+            BarRow("${a.name} · ${a.kind.label}", rupeesRound(a.estimate(today)), a.estimate(today), topRet, color = c.tertiary) { assetEdit = a to a.kind }
+            Text("+${rupeesRound(a.monthlyPaise)} a month since ${day(a.asOf)}", style = MaterialTheme.typography.labelSmall, color = muted())
         }
 
-        Section("Property and other assets", "Add") { assetEdit = null to AssetKind.INVESTMENT }
-        val others = assets.filter { !it.kind.monthly }
-        if (others.isEmpty()) Hint("Mutual funds, stocks, gold, property: type the value and its date.")
-        others.forEach { a ->
+        SectionTitle("Property and investments", "Add") { assetEdit = null to AssetKind.INVESTMENT }
+        if (property.isEmpty() && others.isEmpty()) Hint("Mutual funds, stocks, gold, property: type the value and its date.")
+        val topOther = (property + others).maxOfOrNull { it.estimate(today) } ?: 1
+        (property + others).forEach { a ->
             val loan = a.loanId?.let { id -> loans.firstOrNull { it.id == id } }
-            val note = buildString {
-                append(a.kind.label)
-                if (a.growthPct != 0.0) append(" · grows ${a.growthPct}% a year")
-                if (loan != null) append(" · equity ${rupeesRound(a.estimate(today) - loan.estimate(today))} after ${loan.name}")
+            BarRow(a.name, rupeesRound(a.estimate(today)), a.estimate(today), topOther, color = if (a.kind == AssetKind.PROPERTY) c.primaryContainer else c.secondary) {
+                assetEdit = a to a.kind
             }
-            Line(a.name, rupeesRound(a.estimate(today)), note) { assetEdit = a to a.kind }
+            if (loan != null) {
+                Text("you own ${rupeesRound(a.estimate(today) - loan.estimate(today))} after ${loan.name}", style = MaterialTheme.typography.labelSmall, color = muted())
+            }
         }
 
-        Section("Loans", "Add") { newLoan = true }
-        if (loans.isEmpty()) Hint("Add the outstanding amount and its date, the EMI and the rate. The app takes off each month's EMI.")
+        SectionTitle("Loans", "Add") { newLoan = true }
+        if (loans.isEmpty()) Hint("Add the outstanding amount with its date, the EMI and the rate. Each month's EMI is taken off.")
         loans.forEach { l ->
             val left = l.estimate(today)
             val sched = l.schedule(left)
-            Line(
-                l.name, rupeesRound(left),
-                "EMI ${rupeesRound(l.emiPaise)} at ${l.ratePct}% · " +
-                    (sched?.let { "${it.months / 12}y ${it.months % 12}m left, ${rupeesRound(it.interestPaise)} interest to go" } ?: "EMI doesn't cover the interest"),
-            ) { loanEdit = l }
+            // How much of the loan is paid off, against what was owed on the date typed in.
+            BarRow(l.name, "${rupeesRound(left)} left", (l.outstandingPaise - left).coerceAtLeast(0), l.outstandingPaise, color = c.error.copy(alpha = 0.7f)) { loanEdit = l }
+            Text(
+                sched?.let { "EMI ${rupeesRound(l.emiPaise)} · ${it.months / 12}y ${it.months % 12}m to go · ${rupeesRound(it.interestPaise)} interest" }
+                    ?: "EMI doesn't cover the interest",
+                style = MaterialTheme.typography.labelSmall, color = muted(),
+            )
         }
         if (loans.isNotEmpty()) PayOffSooner(loans, today)
-        Hint("Figures you type stay on this phone. Bank balances and card limits come from SMS.")
+        Spacer(Modifier.height(16.dp))
+        Hint("What you type stays on this phone. Bank balances and card limits come from SMS.")
+        Spacer(Modifier.height(24.dp))
     }
 
     assetEdit?.let { (current, kind) ->
@@ -168,38 +189,15 @@ fun WealthScreen() {
 private val DAY = DateTimeFormatter.ofPattern("d MMM yyyy", IN)
 private fun day(d: LocalDate) = d.format(DAY)
 
-@Composable
-private fun Section(title: String, action: String? = null, onAction: () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-        if (action != null) TextButton(onClick = onAction) { Text(action) }
-    }
-}
-
-@Composable
-private fun Hint(text: String) =
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 4.dp))
-
-@Composable
-private fun Line(name: String, amount: String, note: String, onClick: (() -> Unit)? = null) {
-    Column(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 6.dp)) {
-        Row {
-            Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(amount, style = MaterialTheme.typography.bodyMedium)
-        }
-        Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
 /** What a one-time extra payment saves on the chosen loan. */
 @Composable
 private fun PayOffSooner(loans: List<Loan>, today: LocalDate) {
     var pick by remember { mutableIntStateOf(0) }
     var extra by remember { mutableStateOf("") }
     val loan = loans.getOrElse(pick) { loans.first() }
-    Card(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        Column(Modifier.padding(12.dp)) {
-            Text("Pay off sooner", style = MaterialTheme.typography.titleSmall)
+    Card(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Pay off sooner", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
             if (loans.size > 1) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     loans.forEachIndexed { i, l -> FilterChip(selected = i == pick, onClick = { pick = i }, label = { Text(l.name) }) }
