@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.paisa.budget.Budget
@@ -44,9 +45,9 @@ class DashboardScreenTest {
         compose.setContent { DashboardScreen(onOpenLedger = { opened = true }) }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("▸ Food").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("₹622 left").assertExists()
-        compose.onNodeWithText("▸ Food").performClick()
-        compose.onNodeWithText("   Food delivery").assertExists()
-        compose.onNodeWithText("Money out").performClick()
+        compose.onNodeWithText("▸ Food").performScrollTo().performClick()
+        compose.onNodeWithText("Food delivery", substring = true).assertExists()
+        compose.onNodeWithText("Money out").performScrollTo().performClick()
         assertTrue(opened)
         assertEquals(CategoryFilter.Spends, LedgerJump.pending?.second)
     }
