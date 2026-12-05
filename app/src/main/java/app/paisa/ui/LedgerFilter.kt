@@ -1,5 +1,8 @@
 package app.paisa.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
 import app.paisa.budget.CategoryTree
 import app.paisa.budget.RowKind
 import app.paisa.sms.LedgerRow
@@ -111,4 +114,9 @@ sealed interface CategoryFilter {
 internal fun List<LedgerRow>.filtered(range: DateRange, cat: CategoryFilter, today: LocalDate = LocalDate.now()): List<LedgerRow> {
     val b = range.bounds(today)
     return filter { r -> (b == null || r.txn.date in b.first..b.second) && cat.matches(r) }
+}
+
+/** A filter another tab asks the Ledger to show, e.g. a tapped Dashboard cell. The Ledger takes it once. */
+object LedgerJump {
+    var pending by androidx.compose.runtime.mutableStateOf<Pair<DateRange, CategoryFilter>?>(null)
 }

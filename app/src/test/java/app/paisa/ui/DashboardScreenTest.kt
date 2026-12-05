@@ -1,0 +1,58 @@
+package app.paisa.ui
+
+import android.app.Application
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.paisa.budget.Budget
+import app.paisa.data.PaisaDb
+import app.paisa.data.PlanStore
+import app.paisa.sms.SmsStore
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35])
+class DashboardScreenTest {
+
+    @get:Rule val compose = createComposeRule()
+
+    @Before fun freshDb() = PaisaDb.resetForTests()
+
+    // The jump is app-wide state: leave none behind for the Ledger tests.
+    @After fun noJump() { LedgerJump.pending = null }
+
+    private val ctx get() = ApplicationProvider.getApplicationContext<Application>()
+
+    @Test fun budgetsAreKeptInTheApp() {
+        val plan = PlanStore.get(ctx)
+        plan.setBudgets(listOf(Budget("Food", 8000_00), Budget("Insurance", 24000_00, yearly = true), Budget("Shopping", 0)))
+        assertEquals(listOf(Budget("Food", 8000_00), Budget("Insurance", 24000_00, yearly = true)), plan.budgets())
+    }
+
+    @Test fun showsMoneyOutBudgetAndMatrixAndOpensTheLedger() {
+        val today = LocalDate.now()
+        SmsStore.get(ctx).insert("AD-HDFCBK-S", "Spent Rs.378 On HDFC Bank Card 4321 At Swiggy On $today:20:57:43.Not You?", System.currentTimeMillis())
+        PlanStore.get(ctx).setBudgets(listOf(Budget("Food", 1000_00)))
+        var opened = false
+        compose.setContent { DashboardScreen(onOpenLedger = { opened = true }) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("▸ Food").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("₹622 left").assertExists()
+        compose.onNodeWithText("▸ Food").performScrollTo().performClick()
+        compose.onNodeWithText("Food delivery", substring = true).assertExists()
+        compose.onNodeWithText("Money out").performScrollTo().performClick()
+        assertTrue(opened)
+        assertEquals(CategoryFilter.Spends, LedgerJump.pending?.second)
+    }
+}
