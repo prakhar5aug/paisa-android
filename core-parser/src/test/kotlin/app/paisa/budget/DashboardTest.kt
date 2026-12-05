@@ -82,4 +82,14 @@ class DashboardTest {
     @Test fun zeroBudgetsAreLeftOut() {
         assertEquals(emptyList<BudgetStatus>(), Dashboard.budgets(rows, listOf(Budget("Food", 0)), nov))
     }
+
+    @Test fun salaryInTheLastWeekCountsForTheNextMonthWhenAsked() {
+        val salary = row("2026-10-28", 150000, RowKind.MONEY_IN, "Income › Salary", dir = Direction.CREDIT)
+        val interest = row("2026-10-29", 50, RowKind.MONEY_IN, "Income › Interest", dir = Direction.CREDIT)
+        val early = row("2026-10-20", 1000, RowKind.MONEY_IN, "Income › Salary", dir = Direction.CREDIT)
+        val all = listOf(salary, interest, early)
+        assertEquals(151050_00L, Dashboard.inOut(all, oct).inPaise)
+        assertEquals(1050_00L, Dashboard.inOut(all, oct, salaryEarly = true).inPaise)
+        assertEquals(150000_00L, Dashboard.inOut(all, nov, salaryEarly = true).inPaise)
+    }
 }

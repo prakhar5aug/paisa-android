@@ -27,12 +27,23 @@ object Dashboard {
         val netPaise: Long get() = inPaise - outPaise
     }
 
-    fun inOut(rows: List<Classified>, month: YearMonth): InOut {
-        val inMonth = rows.filter { YearMonth.from(it.txn.date) == month }
-        return InOut(
-            inPaise = inMonth.filter { it.kind == RowKind.MONEY_IN }.sumOf { it.txn.amountPaise },
-            outPaise = inMonth.filter { it.kind == RowKind.SPEND }.sumOf { it.budgetPaise },
-        )
+    /**
+     * [salaryEarly]: salary that lands in the last 7 days of a month pays for the next one, so it counts as
+     * that next month's money in (as on the web dashboard).
+     */
+    fun inOut(rows: List<Classified>, month: YearMonth, salaryEarly: Boolean = false): InOut = InOut(
+        inPaise = rows.filter { it.kind == RowKind.MONEY_IN && moneyInMonth(it, salaryEarly) == month }.sumOf { it.txn.amountPaise },
+        outPaise = rows.filter { it.kind == RowKind.SPEND && YearMonth.from(it.txn.date) == month }.sumOf { it.budgetPaise },
+    )
+
+    fun isSalary(r: Classified): Boolean =
+        r.kind == RowKind.MONEY_IN && r.category?.let { Income.isIncome(it) && CategoryTree.minor(it).equals("Salary", ignoreCase = true) } == true
+
+    /** The month a money-in row counts for. */
+    fun moneyInMonth(r: Classified, salaryEarly: Boolean): YearMonth {
+        val d = r.txn.date
+        val m = YearMonth.from(d)
+        return if (salaryEarly && isSalary(r) && m.lengthOfMonth() - d.dayOfMonth < 7) m.plusMonths(1) else m
     }
 
     /** The last [count] months up to [latest], newest first. */

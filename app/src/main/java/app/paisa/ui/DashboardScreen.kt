@@ -53,6 +53,9 @@ import app.paisa.budget.Dashboard
 import app.paisa.budget.Insights
 import app.paisa.data.PlanStore
 import app.paisa.data.policies
+import app.paisa.data.salaryEarly
+import app.paisa.data.setSalaryEarly
+import androidx.compose.material3.Switch
 import app.paisa.data.sensitivity
 import app.paisa.data.setPolicies
 import app.paisa.data.setSensitivity
@@ -79,10 +82,11 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
     var budgets by remember { mutableStateOf<List<Budget>>(emptyList()) }
     var policies by remember { mutableStateOf<List<Insights.Policy>>(emptyList()) }
     var sens by remember { mutableStateOf(Insights.Sensitivity.NORMAL) }
+    var salaryEarly by remember { mutableStateOf(true) }
     LaunchedEffect(bump) {
         withContext(Dispatchers.IO) {
             val plan = PlanStore.get(context)
-            budgets = plan.budgets(); policies = plan.policies(); sens = plan.sensitivity()
+            budgets = plan.budgets(); policies = plan.policies(); sens = plan.sensitivity(); salaryEarly = plan.salaryEarly()
         }
     }
     fun save(block: PlanStore.() -> Unit) = scope.launch { withContext(Dispatchers.IO) { PlanStore.get(context).block() }; bump++ }
@@ -115,18 +119,23 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
         }
         val rows = snap.rows.map { it.c }
 
-        val io = Dashboard.inOut(rows, month)
+        val io = Dashboard.inOut(rows, month, salaryEarly)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Figure("Money in", io.inPaise, Modifier.weight(1f)) { open(monthRange(month), CategoryFilter.MoneyIn) }
             Figure("Money out", io.outPaise, Modifier.weight(1f)) { open(monthRange(month), CategoryFilter.Spends) }
             Figure("Difference", io.netPaise, Modifier.weight(1f), onClick = null)
         }
         Text(
-            "Moves between your accounts, card bills, pass-through money and repayments count on neither side.",
+            "Moves between your accounts, card bills, pass-through money and repayments count on neither side." +
+                if (salaryEarly) " Salary received in the last 7 days of a month counts for the next month." else "",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp),
         )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Count late-month salary in the next month", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            Switch(checked = salaryEarly, onCheckedChange = { on -> salaryEarly = on; save { setSalaryEarly(on) } })
+        }
         if (month == thisMonth) Insights.pace(rows, budgets, LocalDate.now())?.let { PaceCard(it) }
 
         Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {

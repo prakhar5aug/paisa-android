@@ -54,3 +54,10 @@ fun PlanStore.sensitivity(): Insights.Sensitivity =
     runCatching { Insights.Sensitivity.valueOf(setting(SENS)!!) }.getOrDefault(Insights.Sensitivity.NORMAL)
 
 fun PlanStore.setSensitivity(s: Insights.Sensitivity) = setSetting(SENS, s.name)
+
+private const val SALARY_EARLY = "salary_early"
+
+/** Salary landing in the last 7 days of a month counts as the next month's money in. On unless turned off. */
+fun PlanStore.salaryEarly(): Boolean = setting(SALARY_EARLY) != "0"
+
+fun PlanStore.setSalaryEarly(on: Boolean) = setSetting(SALARY_EARLY, if (on) "1" else "0")

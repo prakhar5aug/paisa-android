@@ -126,13 +126,12 @@ object Insights {
 
     /**
      * One line per account seen in SMS: its latest reported balance (bank) or available limit (card),
-     * and money in and out of it in [month], transfers included. Ignored rows are left out. [rows] are
-     * in the order the SMS arrived, so a later row's balance is the newer one.
+     * and money in and out of it in [month], transfers included. Ignored rows are left out.
      */
     fun accounts(rows: List<Classified>, month: YearMonth): List<AccountLine> =
         rows.filter { it.kind != RowKind.IGNORED }.groupBy { it.txn.accountKey }.map { (key, list) ->
             val t = list.first().txn
-            val bal = list.lastOrNull { it.txn.balancePaise != null }?.txn
+            val bal = latest(list) { it.balancePaise }?.txn
             val inMonth = list.filter { YearMonth.from(it.txn.date) == month }
             AccountLine(
                 key = key,
@@ -140,9 +139,28 @@ object Insights {
                 isCard = t.instrument == Instrument.CREDIT_CARD,
                 balancePaise = bal?.balancePaise,
                 balanceOn = bal?.date,
-                limitPaise = list.lastOrNull { it.txn.availableLimitPaise != null }?.txn?.availableLimitPaise,
+                limitPaise = latest(list) { it.availableLimitPaise }?.txn?.availableLimitPaise,
                 inPaise = inMonth.filter { it.txn.direction == Direction.CREDIT }.sumOf { it.txn.amountPaise },
                 outPaise = inMonth.filter { it.txn.direction == Direction.DEBIT }.sumOf { it.txn.amountPaise },
             )
         }.sortedWith(compareBy({ it.isCard }, { it.label }))
+
+    /**
+     * The newest row that reports [field], by transaction date. SMS dates have no time, so when several on
+     * that day report it, follow the chain (as the web dashboard does): each row's figure before the
+     * transaction (after + debit, or after − credit) is an earlier row's figure after it, and the row no
+     * other row continues from is the latest. If the chain doesn't settle it, the row that arrived last wins.
+     * [rows] are newest first, as the Ledger keeps them.
+     */
+    internal fun latest(rows: List<Classified>, field: (app.paisa.parser.SmsTxn) -> Long?): Classified? {
+        val with = rows.filter { field(it.txn) != null }
+        val top = with.maxOfOrNull { it.txn.date } ?: return null
+        val day = with.filter { it.txn.date == top }
+        if (day.size > 1) {
+            fun before(r: Classified) = field(r.txn)!! + if (r.txn.direction == Direction.CREDIT) -r.txn.amountPaise else r.txn.amountPaise
+            val ends = day.filter { r -> day.none { o -> o !== r && before(o) == field(r.txn) } }
+            if (ends.size == 1) return ends.single()
+        }
+        return day.first()
+    }
 }

@@ -81,4 +81,20 @@ class InsightsTest {
         assertEquals(rs(120000), card.limitPaise)
         assertEquals(rs(378), card.outPaise)
     }
+
+    @Test fun balanceComesFromTheNewestSmsWhateverTheOrder() {
+        fun icici(date: String, rupees: Long, dir: Direction, bal: Long) =
+            row(date, rupees, if (dir == Direction.CREDIT) RowKind.MONEY_IN else RowKind.SPEND, null, dir, bank = "ICICI", inst = Instrument.ACCOUNT, last4 = "111", balance = bal)
+        // The Ledger keeps rows newest first; an old row must not win.
+        val rows = listOf(icici("2026-12-01", 500, Direction.DEBIT, 40000), icici("2025-06-01", 100, Direction.DEBIT, 999))
+        assertEquals(rs(40000), Insights.accounts(rows, YearMonth.of(2026, 12)).single().balancePaise)
+        assertEquals(rs(40000), Insights.accounts(rows.reversed(), YearMonth.of(2026, 12)).single().balancePaise)
+        // Same day: 10,000 -> debit 500 -> 9,500 -> credit 2,000 -> 11,500, listed in a muddled order.
+        val day = listOf(
+            icici("2026-12-02", 500, Direction.DEBIT, 9500),
+            icici("2026-12-02", 2000, Direction.CREDIT, 11500),
+            icici("2026-12-01", 100, Direction.DEBIT, 10000),
+        )
+        assertEquals(rs(11500), Insights.accounts(day, YearMonth.of(2026, 12)).single().balancePaise)
+    }
 }
