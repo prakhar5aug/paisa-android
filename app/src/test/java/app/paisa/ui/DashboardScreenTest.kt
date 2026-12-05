@@ -14,6 +14,7 @@ import app.paisa.data.PlanStore
 import app.paisa.sms.SmsStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -28,6 +29,9 @@ class DashboardScreenTest {
     @get:Rule val compose = createComposeRule()
 
     @Before fun freshDb() = PaisaDb.resetForTests()
+
+    // The jump is app-wide state: leave none behind for the Ledger tests.
+    @After fun noJump() { LedgerJump.pending = null }
 
     private val ctx get() = ApplicationProvider.getApplicationContext<Application>()
 
