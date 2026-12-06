@@ -73,8 +73,9 @@ class InsightsTest {
         val a = Insights.accounts(rows, YearMonth.of(2026, 11))
         assertEquals(listOf(false, true), a.map { it.isCard })
         val bank = a.first()
-        assertEquals(rs(100000), bank.balancePaise)
-        assertEquals(LocalDate.of(2026, 11, 3), bank.balanceOn)
+        // A row left out of totals still reports the bank's live balance.
+        assertEquals(rs(1), bank.balancePaise)
+        assertEquals(LocalDate.of(2026, 11, 4), bank.balanceOn)
         assertEquals(rs(80000), bank.inPaise)
         assertEquals(rs(55000), bank.outPaise)
         val card = a.last()

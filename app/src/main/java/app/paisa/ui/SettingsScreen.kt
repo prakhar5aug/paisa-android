@@ -38,7 +38,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import app.paisa.budget.Banks
+import app.paisa.data.AccountMode
 import app.paisa.data.PaisaDb
+import app.paisa.data.accountModes
+import app.paisa.data.deletedRows
+import app.paisa.data.restoreDeleted
+import app.paisa.data.setAccountMode
 import app.paisa.data.PlanStore
 import app.paisa.data.SheetSyncClient
 import kotlinx.coroutines.Dispatchers
@@ -68,9 +74,13 @@ fun SettingsScreen() {
     var cutoff by remember { mutableStateOf("") }
     var owner by remember { mutableStateOf("") }
     var savedOwner by remember { mutableStateOf("") }
+    var modes by remember { mutableStateOf<Map<String, AccountMode>>(emptyMap()) }
+    var deletedCount by remember { mutableIntStateOf(0) }
     LaunchedEffect(bump) {
         withContext(Dispatchers.IO) {
             val p = PlanStore.get(context)
+            modes = p.accountModes()
+            deletedCount = p.deletedRows().size
             cutoff = typedRupees(p.smallUpiPaise())
             savedOwner = p.owner()
             savedUrl = p.setting(PlanStore.SYNC_URL).orEmpty()
@@ -235,6 +245,21 @@ fun SettingsScreen() {
                 TextButton(onClick = { io { it.setRule(payee, null) } }) { Text("Remove") }
             }
             HorizontalDivider()
+        }
+        val removed = modes.filterValues { it == AccountMode.REMOVE }.keys.toList()
+        if (deletedCount > 0 || removed.isNotEmpty()) item {
+            Text("Deleted and removed", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+            if (deletedCount > 0) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("$deletedCount deleted transaction${if (deletedCount == 1) "" else "s"}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                TextButton(onClick = { io { it.restoreDeleted() } }) { Text("Bring back") }
+            }
+            removed.forEach { key ->
+                val label = snap?.hidden?.firstOrNull { it.txn.accountKey == key }?.let { Banks.account(it.txn) } ?: key
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("$label (removed)", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { io { it.setAccountMode(key, AccountMode.COUNT) } }) { Text("Bring back") }
+                }
+            }
         }
         item {
             Text("Your data", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))

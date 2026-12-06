@@ -11,7 +11,14 @@ import app.paisa.budget.Asset
 import app.paisa.budget.AssetKind
 import app.paisa.budget.Insights
 import app.paisa.budget.Loan
+import app.paisa.data.AccountMode
+import app.paisa.data.ManualAccount
 import app.paisa.data.PaisaDb
+import app.paisa.data.accountModes
+import app.paisa.data.setAccountMode
+import app.paisa.data.setDeleted
+import app.paisa.data.setManualAccounts
+import app.paisa.sms.Ledger
 import app.paisa.data.PlanStore
 import app.paisa.data.assets
 import app.paisa.data.loans
@@ -75,5 +82,50 @@ class WealthScreenTest {
         compose.onNodeWithText("Car loan").performScrollTo().assertExists()
         assertTrue(compose.onAllNodesWithText(rupeesRound(12_242_00)).fetchSemanticsNodes().isNotEmpty()) // the Equitas balance from SMS
         compose.onNodeWithText(rupeesRound((12_242 + 2_00_000 - 50_000) * 100L)).assertExists() // net worth
+    }
+
+    @Test fun deletedRowsKeepTheBalanceAndAccountsCanBeSkippedRemovedOrAddedAhead() {
+        val today = LocalDate.now()
+        val d = today.format(java.time.format.DateTimeFormatter.ofPattern("dd-MM-yy"))
+        SmsStore.get(ctx).insert(
+            "CP-EQUTAS-S",
+            "INR 5,000.00 credited via UPI to Equitas A/c 4444 -Ref:600000000081 on $d from RAHUL KUMAR S. Avl Bal is INR 12,242.00.",
+            System.currentTimeMillis(),
+        )
+        val plan = PlanStore.get(ctx)
+        val row = Ledger.build(ctx).rows.single()
+        plan.setDeleted(row.key, true)
+        val snap = Ledger.build(ctx)
+        assertTrue(snap.rows.isEmpty())
+        assertEquals(listOf(row.key), snap.hidden.map { it.key })
+
+        // A deleted row is gone from the Ledger but the bank's live balance still counts.
+        plan.setManualAccounts(listOf(
+            ManualAccount("m1", "SBM", "9876", false, 1_000_00, today),
+            ManualAccount("m2", "Equitas", "4444", false, 99_000_00, today), // its SMS has arrived, so it steps aside
+        ))
+        compose.setContent { WealthScreen() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Net worth").fetchSemanticsNodes().isNotEmpty() }
+        // Net worth, and the same figure as the bank share under it.
+        assertTrue(compose.onAllNodesWithText(rupeesRound((12_242 + 1_000) * 100L)).fetchSemanticsNodes().isNotEmpty())
+        compose.onNodeWithText("SBM a/c 9876").performScrollTo().assertExists()
+
+        plan.setAccountMode(row.txn.accountKey, AccountMode.SKIP)
+        assertEquals(AccountMode.SKIP, plan.accountModes()[row.txn.accountKey])
+        plan.setAccountMode(row.txn.accountKey, AccountMode.REMOVE)
+        assertTrue(Ledger.build(ctx).let { it.rows.isEmpty() && it.hidden.size == 1 })
+        plan.setDeleted(row.key, false)
+        assertTrue(Ledger.build(ctx).rows.isEmpty()) // still removed with its account
+        plan.setAccountMode(row.txn.accountKey, AccountMode.COUNT)
+        assertEquals(1, Ledger.build(ctx).rows.size)
+        assertTrue(plan.accountModes().isEmpty())
+    }
+
+    @Test fun typedAccountMatchesItsSmsAccount() {
+        val m = ManualAccount("m", "hdfc", "4321", true, null, LocalDate.now())
+        assertTrue(matches("HDFC-CREDIT_CARD-4321", m))
+        assertTrue(matches("HDFC-CREDIT_CARD-321", m))
+        assertTrue(!matches("ICICI-CREDIT_CARD-4321", m))
+        assertTrue(!matches("HDFC-CREDIT_CARD-NA", m))
     }
 }

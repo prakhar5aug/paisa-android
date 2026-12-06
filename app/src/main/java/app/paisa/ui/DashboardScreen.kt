@@ -54,6 +54,7 @@ import app.paisa.budget.CategoryTree
 import app.paisa.budget.Dashboard
 import app.paisa.budget.Insights
 import app.paisa.data.PlanStore
+import app.paisa.data.budgetsSet
 import app.paisa.data.policies
 import app.paisa.data.salaryEarly
 import app.paisa.data.setSalaryEarly
@@ -81,14 +82,15 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
     var bump by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     val snap = rememberSnapshot(bump) { error = it }
-    var budgets by remember { mutableStateOf<List<Budget>>(emptyList()) }
+    var saved by remember { mutableStateOf<List<Budget>>(emptyList()) }
+    var budgetsSet by remember { mutableStateOf(true) }
     var policies by remember { mutableStateOf<List<Insights.Policy>>(emptyList()) }
     var sens by remember { mutableStateOf(Insights.Sensitivity.NORMAL) }
     var salaryEarly by remember { mutableStateOf(true) }
     LaunchedEffect(bump) {
         withContext(Dispatchers.IO) {
             val plan = PlanStore.get(context)
-            budgets = plan.budgets(); policies = plan.policies(); sens = plan.sensitivity(); salaryEarly = plan.salaryEarly()
+            saved = plan.budgets(); budgetsSet = plan.budgetsSet(); policies = plan.policies(); sens = plan.sensitivity(); salaryEarly = plan.salaryEarly()
         }
     }
     fun save(block: PlanStore.() -> Unit) = scope.launch { withContext(Dispatchers.IO) { PlanStore.get(context).block() }; bump++ }
@@ -123,6 +125,10 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
         }
         val rows = snap.rows.map { it.c }
         val io = Dashboard.inOut(rows, month, salaryEarly)
+        // Until budgets are saved once, start from a split of the latest salary (or ₹1 lakh) so trends show from day one.
+        val salary = Dashboard.latestSalary(rows, salaryEarly)
+        val budgets = if (budgetsSet) saved else
+            Dashboard.starterBudgets(salary ?: Dashboard.STARTER_INCOME_PAISE).map { it.copy(major = snap.tree.findMajor(it.major) ?: it.major) }
 
         // Hero: what went out this month, with money in and what is left beside it.
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { open(monthRange(month), CategoryFilter.Spends) }.padding(vertical = 16.dp)) {
@@ -156,6 +162,11 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
         SectionTitle("Budgets", if (budgets.isEmpty()) "Set budgets" else "Edit") { editing = true }
         val statuses = Dashboard.budgets(rows, budgets, month)
         if (statuses.isEmpty()) Hint("Set a monthly amount for each group, or a yearly one for bills like insurance.")
+        if (!budgetsSet) Hint(
+            "Starter budgets: ${rupeesRound(salary ?: Dashboard.STARTER_INCOME_PAISE)} a month " +
+                (if (salary != null) "(your latest salary)" else "(until your salary SMS arrives)") +
+                " split by a usual pattern. Tap Edit to make them your own.",
+        )
         val first = rows.minOfOrNull { YearMonth.from(it.txn.date) } ?: month
         val from = maxOf(first, month.minusMonths(11))
         statuses.forEach { s ->
@@ -267,7 +278,10 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
 
     if (editing) {
         val tree = snap?.tree ?: CategoryTree.builtIn
-        BudgetEditor(tree.majors, budgets, onDismiss = { editing = false }) { list ->
+        val rows = snap?.rows.orEmpty().map { it.c }
+        val current = if (budgetsSet) saved else
+            Dashboard.starterBudgets(Dashboard.latestSalary(rows, salaryEarly) ?: Dashboard.STARTER_INCOME_PAISE).map { it.copy(major = tree.findMajor(it.major) ?: it.major) }
+        BudgetEditor(tree.majors, current, onDismiss = { editing = false }) { list ->
             editing = false
             scope.launch {
                 withContext(Dispatchers.IO) { PlanStore.get(context).setBudgets(list) }
