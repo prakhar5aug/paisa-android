@@ -106,7 +106,8 @@ class WealthScreenTest {
         ))
         compose.setContent { WealthScreen() }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Net worth").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText(rupeesRound((12_242 + 1_000) * 100L)).assertExists()
+        // Net worth, and the same figure as the bank share under it.
+        assertTrue(compose.onAllNodesWithText(rupeesRound((12_242 + 1_000) * 100L)).fetchSemanticsNodes().isNotEmpty())
         compose.onNodeWithText("SBM a/c 9876").performScrollTo().assertExists()
 
         plan.setAccountMode(row.txn.accountKey, AccountMode.SKIP)
