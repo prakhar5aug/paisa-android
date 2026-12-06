@@ -92,4 +92,18 @@ class DashboardTest {
         assertEquals(1050_00L, Dashboard.inOut(all, oct, salaryEarly = true).inPaise)
         assertEquals(150000_00L, Dashboard.inOut(all, nov, salaryEarly = true).inPaise)
     }
+
+    @Test fun starterBudgetsSplitTheIncomeAndFollowTheLatestSalary() {
+        assertEquals(100, Dashboard.STARTER_SHARES.sumOf { it.second })
+        val lakh = Dashboard.starterBudgets(Dashboard.STARTER_INCOME_PAISE)
+        assertEquals(Dashboard.STARTER_INCOME_PAISE, lakh.sumOf { it.paise })
+        assertEquals(Budget("Loans & EMI", 41000_00), lakh.first())
+        assertEquals(null, Dashboard.latestSalary(rows, salaryEarly = true))
+        val sal = listOf(
+            row("2026-09-30", 140000, RowKind.MONEY_IN, "Income › Salary", dir = Direction.CREDIT),
+            row("2026-10-29", 150000, RowKind.MONEY_IN, "Income › Salary", dir = Direction.CREDIT),
+        )
+        assertEquals(150000_00L, Dashboard.latestSalary(sal, salaryEarly = true))
+        assertEquals(Budget("Loans & EMI", 61500_00), Dashboard.starterBudgets(150000_00).first())
+    }
 }

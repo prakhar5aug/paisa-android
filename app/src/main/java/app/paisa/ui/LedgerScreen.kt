@@ -7,7 +7,8 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DatePickerDialog
@@ -57,6 +59,7 @@ import app.paisa.budget.RowKind
 import app.paisa.budget.RowNote
 import app.paisa.data.PlanStore
 import app.paisa.data.SampleMode
+import app.paisa.data.setDeleted
 import app.paisa.sms.CatchUpWorker
 import app.paisa.sms.InboxScanner
 import app.paisa.sms.Ledger
@@ -86,6 +89,7 @@ fun LedgerScreen() {
     var range by remember { mutableStateOf<DateRange>(DateRange.ThisMonth) }
     var catFilter by remember { mutableStateOf<CategoryFilter>(CategoryFilter.Any) }
     var editing by remember { mutableStateOf<LedgerRow?>(null) }
+    var deleting by remember { mutableStateOf<LedgerRow?>(null) }
     var syncing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(LedgerJump.pending) {
@@ -269,8 +273,28 @@ fun LedgerScreen() {
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }
-            TxnList(shown, onConfirm = { confirm(it) }) { editing = it }
+            TxnList(shown, onConfirm = { confirm(it) }, onLongPress = { deleting = it }) { editing = it }
         }
+    }
+    deleting?.let { row ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete this transaction?") },
+            text = {
+                Text("${rupees(row.txn.amountPaise)} · ${row.txn.counterparty ?: accountLabel(row.txn)}\n\n" +
+                    "It leaves the Ledger, Dashboard and your Sheet (on the next sync). The account balance still comes from the latest SMS, since the bank's figure is live. You can bring it back in Settings.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleting = null
+                    scope.launch {
+                        withContext(Dispatchers.IO) { runCatching { PlanStore.get(context).setDeleted(row.key, true) }.onFailure { CrashLog.record(context, it) } }
+                        refresh++
+                    }
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+        )
     }
     val e = editing
     if (e != null && snap != null) {
@@ -366,7 +390,7 @@ private fun CategoryPicker(filter: CategoryFilter, tree: CategoryTree, onPick: (
 
 
 @Composable
-private fun TxnList(rows: List<LedgerRow>, onConfirm: (LedgerRow) -> Unit, onTap: (LedgerRow) -> Unit) {
+private fun TxnList(rows: List<LedgerRow>, onConfirm: (LedgerRow) -> Unit, onLongPress: (LedgerRow) -> Unit, onTap: (LedgerRow) -> Unit) {
     LazyColumn(Modifier.fillMaxWidth()) {
         var lastDate: LocalDate? = null
         rows.forEach { row ->
@@ -382,7 +406,7 @@ private fun TxnList(rows: List<LedgerRow>, onConfirm: (LedgerRow) -> Unit, onTap
                 }
                 lastDate = d
             }
-            item(key = row.rawId) { TxnRow(row, onConfirm, onTap) }
+            item(key = row.rawId) { TxnRow(row, onConfirm, onLongPress, onTap) }
         }
     }
 }
@@ -404,12 +428,13 @@ internal fun rowTag(row: LedgerRow): String = when (row.c.kind) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TxnRow(row: LedgerRow, onConfirm: (LedgerRow) -> Unit, onTap: (LedgerRow) -> Unit) {
+private fun TxnRow(row: LedgerRow, onConfirm: (LedgerRow) -> Unit, onLongPress: (LedgerRow) -> Unit, onTap: (LedgerRow) -> Unit) {
     val t = row.txn
     val dim = row.c.kind == RowKind.TRANSFER || row.c.kind == RowKind.IGNORED || row.c.kind == RowKind.SETTLEMENT || row.c.kind == RowKind.PASS_THROUGH
     Row(
-        Modifier.fillMaxWidth().clickable { onTap(row) }.padding(vertical = 6.dp),
+        Modifier.fillMaxWidth().combinedClickable(onLongClick = { onLongPress(row) }) { onTap(row) }.padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {

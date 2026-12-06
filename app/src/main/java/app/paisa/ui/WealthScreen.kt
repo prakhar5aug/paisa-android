@@ -1,5 +1,6 @@
 package app.paisa.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -38,8 +39,15 @@ import app.paisa.budget.Asset
 import app.paisa.budget.AssetKind
 import app.paisa.budget.Insights
 import app.paisa.budget.Loan
+import app.paisa.budget.RowKind
 import app.paisa.budget.Wealth
+import app.paisa.data.AccountMode
+import app.paisa.data.ManualAccount
 import app.paisa.data.PlanStore
+import app.paisa.data.accountModes
+import app.paisa.data.manualAccounts
+import app.paisa.data.setAccountMode
+import app.paisa.data.setManualAccounts
 import app.paisa.data.assets
 import app.paisa.data.loans
 import app.paisa.data.setAssets
@@ -65,13 +73,20 @@ fun WealthScreen() {
     val snap = rememberSnapshot(bump) { error = it }
     var assets by remember { mutableStateOf<List<Asset>>(emptyList()) }
     var loans by remember { mutableStateOf<List<Loan>>(emptyList()) }
+    var modes by remember { mutableStateOf<Map<String, AccountMode>>(emptyMap()) }
+    var manual by remember { mutableStateOf<List<ManualAccount>>(emptyList()) }
     LaunchedEffect(bump) {
-        withContext(Dispatchers.IO) { val p = PlanStore.get(context); assets = p.assets(); loans = p.loans() }
+        withContext(Dispatchers.IO) {
+            val p = PlanStore.get(context); assets = p.assets(); loans = p.loans(); modes = p.accountModes(); manual = p.manualAccounts()
+        }
     }
     fun save(block: PlanStore.() -> Unit) = scope.launch { withContext(Dispatchers.IO) { PlanStore.get(context).block() }; bump++ }
     var assetEdit by remember { mutableStateOf<Pair<Asset?, AssetKind>?>(null) }
     var loanEdit by remember { mutableStateOf<Loan?>(null) }
     var newLoan by remember { mutableStateOf(false) }
+    var accountEdit by remember { mutableStateOf<Insights.AccountLine?>(null) }
+    var manualEdit by remember { mutableStateOf<ManualAccount?>(null) }
+    var newManual by remember { mutableStateOf(false) }
     val today = LocalDate.now()
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
@@ -81,9 +96,15 @@ fun WealthScreen() {
             Text("Reading your SMS…", style = MaterialTheme.typography.bodyMedium)
             return@Column
         }
-        val accounts = Insights.accounts(snap.rows.map { it.c }, YearMonth.from(today))
+        // Deleted rows still carry the bank's live balance; removed accounts are gone altogether.
+        val deleted = snap.hidden.map { it.key }.toSet()
+        val all = (snap.rows + snap.hidden).map { it.c }.filter { modes[it.txn.accountKey] != AccountMode.REMOVE }
+        val accounts = Insights.accounts(all, YearMonth.from(today)) { it.kind != RowKind.IGNORED && it.entry.key !in deleted }
         val banks = accounts.filter { !it.isCard && it.balancePaise != null }
-        val nw = Wealth.netWorth(banks.sumOf { it.balancePaise!! }, assets, loans, today)
+        val counted = banks.filter { modes[it.key] != AccountMode.SKIP }
+        // Accounts typed in before their first SMS; an SMS account with the same bank and digits takes over.
+        val waiting = manual.filter { m -> accounts.none { it.isCard == m.isCard && matches(it.key, m) } }
+        val nw = Wealth.netWorth(counted.sumOf { it.balancePaise!! } + waiting.filter { !it.isCard }.sumOf { it.balancePaise ?: 0 }, assets, loans, today)
         val retirement = assets.filter { it.kind.monthly }
         val property = assets.filter { it.kind == AssetKind.PROPERTY }
         val others = assets.filter { !it.kind.monthly && it.kind != AssetKind.PROPERTY }
@@ -104,19 +125,25 @@ fun WealthScreen() {
             ),
         )
 
-        SectionTitle("Bank accounts")
-        if (banks.isEmpty()) Hint("Balances appear once a bank SMS mentions one.")
-        val topBank = banks.maxOfOrNull { it.balancePaise!! } ?: 1
+        SectionTitle("Bank accounts", "Add") { newManual = true }
+        if (banks.isEmpty() && waiting.isEmpty()) Hint("Balances appear once a bank SMS mentions one. Tap Add for an account that hasn't sent one yet.")
+        val topBank = (banks.map { it.balancePaise!! } + waiting.mapNotNull { it.balancePaise }).maxOrNull() ?: 1
         banks.sortedByDescending { it.balancePaise }.forEach { a ->
-            BarRow(a.label, rupeesRound(a.balancePaise!!), a.balancePaise!!, topBank)
-            Text("as of ${day(a.balanceOn!!)}", style = MaterialTheme.typography.labelSmall, color = muted())
+            val skip = modes[a.key] == AccountMode.SKIP
+            BarRow(a.label, rupeesRound(a.balancePaise!!), a.balancePaise!!, topBank, color = if (skip) muted() else c.primary) { accountEdit = a }
+            Text("as of ${day(a.balanceOn!!)}" + if (skip) " · not in net worth" else "", style = MaterialTheme.typography.labelSmall, color = muted())
+        }
+        waiting.forEach { m ->
+            val p = m.balancePaise ?: 0
+            BarRow(manualLabel(m), m.balancePaise?.let { rupeesRound(it) } ?: "–", p, topBank, color = muted()) { manualEdit = m }
+            Text("added by you · tracked automatically once its first SMS arrives", style = MaterialTheme.typography.labelSmall, color = muted())
         }
 
         val cards = accounts.filter { it.isCard }
         if (cards.isNotEmpty()) {
             SectionTitle("Credit cards")
             cards.forEach { cd ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().clickable { accountEdit = cd }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(cd.label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("spent ${rupeesRound(cd.outPaise)} this month", style = MaterialTheme.typography.bodySmall, color = muted())
@@ -174,6 +201,20 @@ fun WealthScreen() {
             save { setAssets(if (current == null) assets + a else assets.map { if (it.id == a.id) a else it }) }
         }
     }
+    accountEdit?.let { a ->
+        AccountOptions(a, modes[a.key] ?: AccountMode.COUNT, onDismiss = { accountEdit = null }) { mode ->
+            accountEdit = null; save { setAccountMode(a.key, mode) }
+        }
+    }
+    if (newManual || manualEdit != null) {
+        val current = manualEdit
+        ManualAccountEditor(current, onDismiss = { newManual = false; manualEdit = null }, onDelete = {
+            newManual = false; manualEdit = null; save { setManualAccounts(manual.filter { it.id != current?.id }) }
+        }) { m ->
+            newManual = false; manualEdit = null
+            save { setManualAccounts(if (current == null) manual + m else manual.map { if (it.id == m.id) m else it }) }
+        }
+    }
     if (newLoan || loanEdit != null) {
         val current = loanEdit
         LoanEditor(current, onDismiss = { newLoan = false; loanEdit = null }, onDelete = {
@@ -184,6 +225,83 @@ fun WealthScreen() {
             save { setLoans(if (current == null) loans + l else loans.map { if (it.id == l.id) l else it }) }
         }
     }
+}
+
+/** Whether an SMS account (key "BANK-INSTRUMENT-digits") is the one typed in as [m]. */
+internal fun matches(key: String, m: ManualAccount): Boolean {
+    val bank = key.substringBefore('-')
+    val digits = key.substringAfterLast('-')
+    val sameBank = bank.contains(m.bank.trim(), ignoreCase = true) || m.bank.trim().contains(bank, ignoreCase = true)
+    return sameBank && m.last4.isNotBlank() && digits != "NA" && (digits.endsWith(m.last4.trim()) || m.last4.trim().endsWith(digits))
+}
+
+private fun manualLabel(m: ManualAccount) = "${m.bank} ${if (m.isCard) "card" else "a/c"} ${m.last4}"
+
+/** Count an account in net worth, keep it on screen but out of net worth, or remove it with its transactions. */
+@Composable
+private fun AccountOptions(a: Insights.AccountLine, mode: AccountMode, onDismiss: () -> Unit, onPick: (AccountMode) -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(a.label) },
+        text = {
+            Column {
+                Option("Count it", if (a.isCard) "Shown here and its spends counted." else "Shown here and counted in net worth.", mode == AccountMode.COUNT) { onPick(AccountMode.COUNT) }
+                if (!a.isCard) Option("Track, but leave out of net worth", "Balance still shown and transactions kept, e.g. a family member's account.", mode == AccountMode.SKIP) { onPick(AccountMode.SKIP) }
+                Option("Remove completely", "Hides the account and all its transactions from every tab and your Sheet. Bring it back in Settings.", mode == AccountMode.REMOVE) { onPick(AccountMode.REMOVE) }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+@Composable
+private fun Option(title: String, detail: String, selected: Boolean, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp)) {
+        Text((if (selected) "● " else "○ ") + title, style = MaterialTheme.typography.bodyLarge)
+        Text(detail, style = MaterialTheme.typography.bodySmall, color = muted())
+    }
+}
+
+@Composable
+private fun ManualAccountEditor(current: ManualAccount?, onDismiss: () -> Unit, onDelete: () -> Unit, onSave: (ManualAccount) -> Unit) {
+    var bank by remember { mutableStateOf(current?.bank.orEmpty()) }
+    var last4 by remember { mutableStateOf(current?.last4.orEmpty()) }
+    var isCard by remember { mutableStateOf(current?.isCard ?: false) }
+    var balance by remember { mutableStateOf(current?.balancePaise?.let { typedRupees(it) }.orEmpty()) }
+    val paise = parseRupees(balance)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (current == null) "Add account" else manualLabel(current)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "For an account that hasn't sent an SMS yet. Once its first SMS arrives it's tracked automatically and this entry steps aside.",
+                    style = MaterialTheme.typography.bodySmall, color = muted(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 8.dp)) {
+                    FilterChip(selected = !isCard, onClick = { isCard = false }, label = { Text("Bank account") })
+                    FilterChip(selected = isCard, onClick = { isCard = true }, label = { Text("Credit card") })
+                }
+                OutlinedTextField(bank, { bank = it }, label = { Text("Bank, e.g. HDFC") }, singleLine = true, modifier = Modifier.padding(top = 8.dp))
+                OutlinedTextField(
+                    last4, { last4 = it.filter(Char::isDigit).take(6) }, label = { Text("Last digits, as in its SMS") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.padding(top = 8.dp),
+                )
+                if (!isCard) MoneyField(balance, { balance = it }, "Balance today (optional)")
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = bank.isNotBlank() && last4.length >= 3, onClick = {
+                onSave(ManualAccount(current?.id ?: UUID.randomUUID().toString(), bank.trim(), last4, isCard, if (isCard) null else paise, LocalDate.now()))
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                if (current != null) TextButton(onClick = onDelete) { Text("Delete") }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
 }
 
 private val DAY = DateTimeFormatter.ofPattern("d MMM yyyy", IN)

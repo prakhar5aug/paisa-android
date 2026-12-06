@@ -55,4 +55,13 @@ class DashboardScreenTest {
         assertTrue(opened)
         assertEquals(CategoryFilter.Spends, LedgerJump.pending?.second)
     }
+
+    @Test fun startsWithStarterBudgetsUntilTheUserSavesTheirOwn() {
+        val today = LocalDate.now()
+        SmsStore.get(ctx).insert("AD-HDFCBK-S", "Spent Rs.378 On HDFC Bank Card 4321 At Swiggy On $today:20:57:43.Not You?", System.currentTimeMillis())
+        compose.setContent { DashboardScreen(onOpenLedger = {}) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Starter budgets", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        // Food gets 2% of ₹1,00,000 until a salary SMS is seen.
+        compose.onNodeWithText(rupeesRound(1622_00) + " left").performScrollTo().assertExists()
+    }
 }
