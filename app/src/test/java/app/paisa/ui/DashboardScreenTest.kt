@@ -51,7 +51,7 @@ class DashboardScreenTest {
         compose.onNodeWithText("₹622 left").assertExists()
         compose.onNodeWithText("▸ Food").performScrollTo().performClick()
         compose.onNodeWithText("Food delivery", substring = true).assertExists()
-        compose.onNodeWithText("Money out").performScrollTo().performClick()
+        compose.onNodeWithText("Spent in", substring = true).performScrollTo().performClick()
         assertTrue(opened)
         assertEquals(CategoryFilter.Spends, LedgerJump.pending?.second)
     }

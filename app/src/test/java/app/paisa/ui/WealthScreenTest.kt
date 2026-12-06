@@ -24,6 +24,7 @@ import app.paisa.data.setSensitivity
 import app.paisa.sms.SmsStore
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -70,9 +71,9 @@ class WealthScreenTest {
         plan.setLoans(listOf(Loan("c", "Car loan", 50_000_00, 10_000_00, 9.0, today)))
         compose.setContent { WealthScreen() }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Net worth").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("My EPF (EPF)").performScrollTo().assertExists()
+        compose.onNodeWithText("My EPF · EPF").performScrollTo().assertExists()
         compose.onNodeWithText("Car loan").performScrollTo().assertExists()
-        compose.onNodeWithText(rupeesRound(12_242_00)).assertExists() // the Equitas balance from SMS
-        compose.onNodeWithText(rupeesRound((12_242 + 2_00_000 - 50_000) * 100L)).assertExists()
+        assertTrue(compose.onAllNodesWithText(rupeesRound(12_242_00)).fetchSemanticsNodes().isNotEmpty()) // the Equitas balance from SMS
+        compose.onNodeWithText(rupeesRound((12_242 + 2_00_000 - 50_000) * 100L)).assertExists() // net worth
     }
 }

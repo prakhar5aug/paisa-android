@@ -1,6 +1,10 @@
 package app.paisa.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,12 +22,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -101,64 +103,59 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
     }
     fun monthRange(m: YearMonth) = DateRange.Custom(m.atDay(1), m.atEndOfMonth())
 
+    var showTable by remember { mutableStateOf(false) }
+    val openGroups = remember { mutableStateListOf<String>() }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
-        Text("Dashboard", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 12.dp))
-        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Dashboard", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
             IconButton(onClick = { month = month.minusMonths(1) }) {
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "Earlier month")
             }
-            Text(monthLabel(month), style = MaterialTheme.typography.titleMedium)
+            Text(month.format(SHORT), style = MaterialTheme.typography.labelLarge)
             IconButton(onClick = { month = month.plusMonths(1) }, enabled = month < thisMonth) {
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "Later month")
             }
         }
+        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         if (snap == null) {
             Text("Reading your SMS…", style = MaterialTheme.typography.bodyMedium)
             return@Column
         }
         val rows = snap.rows.map { it.c }
-
         val io = Dashboard.inOut(rows, month, salaryEarly)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Figure("Money in", io.inPaise, Modifier.weight(1f)) { open(monthRange(month), CategoryFilter.MoneyIn) }
-            Figure("Money out", io.outPaise, Modifier.weight(1f)) { open(monthRange(month), CategoryFilter.Spends) }
-            Figure("Difference", io.netPaise, Modifier.weight(1f), onClick = null)
-        }
-        Text(
-            "Moves between your accounts, card bills, pass-through money and repayments count on neither side." +
-                if (salaryEarly) " Salary received in the last 7 days of a month counts for the next month." else "",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Count late-month salary in the next month", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-            Switch(checked = salaryEarly, onCheckedChange = { on -> salaryEarly = on; save { setSalaryEarly(on) } })
-        }
-        if (month == thisMonth) Insights.pace(rows, budgets, LocalDate.now())?.let { PaceCard(it) }
 
-        Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Budgets", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            TextButton(onClick = { editing = true }) { Text(if (budgets.isEmpty()) "Set budgets" else "Edit budgets") }
+        // Hero: what went out this month, with money in and what is left beside it.
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { open(monthRange(month), CategoryFilter.Spends) }.padding(vertical = 16.dp)) {
+            Text("Spent in ${month.month.getDisplayName(java.time.format.TextStyle.FULL, IN)}", style = MaterialTheme.typography.bodyMedium, color = muted())
+            Text(rupeesRound(io.outPaise), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
         }
-        val statuses = Dashboard.budgets(rows, budgets, month)
-        if (statuses.isEmpty()) {
-            Text(
-                "No budgets yet. Set a monthly amount for each group, or a yearly one for bills like insurance.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (statuses.any { !it.budget.yearly }) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Signals", style = MaterialTheme.typography.bodySmall)
-                Insights.Sensitivity.entries.forEach { o ->
-                    FilterChip(selected = sens == o, onClick = { sens = o; save { setSensitivity(o) } }, label = { Text(o.label) })
-                }
+        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            Column(Modifier.clip(RoundedCornerShape(8.dp)).clickable { open(monthRange(month), CategoryFilter.MoneyIn) }.padding(vertical = 4.dp)) {
+                Text("Money in", style = MaterialTheme.typography.bodySmall, color = muted())
+                Text(rupeesRound(io.inPaise), style = MaterialTheme.typography.titleMedium)
+            }
+            Column(Modifier.padding(vertical = 4.dp)) {
+                Text("Left over", style = MaterialTheme.typography.bodySmall, color = muted())
+                Text(
+                    rupeesRound(io.netPaise), style = MaterialTheme.typography.titleMedium,
+                    color = if (io.netPaise < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                )
             }
         }
-        // Signals look back up to 12 months, but not before the first SMS.
+
+        // Six months of spending; tap a bar to look at that month.
+        val six = Dashboard.months(month, 6).reversed()
+        Spacer(Modifier.height(24.dp))
+        MonthBars(six.map { it.format(MON) }, six.map { Dashboard.inOut(rows, it, salaryEarly).outPaise }, six.indexOf(month)) { i ->
+            if (six[i] <= thisMonth) month = six[i]
+        }
+
+        if (month == thisMonth) Insights.pace(rows, budgets, LocalDate.now())?.let { PaceCard(it) }
+
+        // Budgets: one bar each; a signal shows only when something needs attention.
+        SectionTitle("Budgets", if (budgets.isEmpty()) "Set budgets" else "Edit") { editing = true }
+        val statuses = Dashboard.budgets(rows, budgets, month)
+        if (statuses.isEmpty()) Hint("Set a monthly amount for each group, or a yearly one for bills like insurance.")
         val first = rows.minOfOrNull { YearMonth.from(it.txn.date) } ?: month
         val from = maxOf(first, month.minusMonths(11))
         statuses.forEach { s ->
@@ -169,48 +166,35 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
             ) { open(if (s.budget.yearly) DateRange.Custom(month.withMonth(1).atDay(1), month.atEndOfMonth()) else monthRange(month), CategoryFilter.Major(s.budget.major)) }
         }
 
-        Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Yearly policies", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            TextButton(onClick = { policyAt = -1 }) { Text("Add policy") }
-        }
-        if (policies.isEmpty()) {
-            Text(
-                "Add yearly payments like health or term insurance to see when each is due and how much to keep aside.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        val today = LocalDate.now()
-        policies.withIndex().sortedBy { Insights.nextDue(it.value, today) }.forEach { (i, p) ->
-            Row(Modifier.fillMaxWidth().clickable { policyAt = i }.padding(vertical = 6.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(p.name, style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "${rupeesRound(p.premiumPaise)} due ${monthLabel(Insights.nextDue(p, today))}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        // Where it went this month: groups as bars, tap to see their categories.
+        SectionTitle("Where it went", if (showTable) "Hide table" else "6-month table") { showTable = !showTable }
+        val months = Dashboard.months(month, 6)
+        val groups = Dashboard.matrix(rows, months, snap.tree)
+        val thisMonthGroups = groups.filter { it.line.at(month) != 0L }.sortedByDescending { it.line.at(month) }
+        if (thisMonthGroups.isEmpty()) Hint("No spends in ${monthLabel(month)}.")
+        val top = thisMonthGroups.maxOfOrNull { it.line.at(month) } ?: 1
+        thisMonthGroups.forEach { g ->
+            val major = g.line.major
+            val isOpen = major in openGroups
+            BarRow(
+                (if (g.minors.isNotEmpty()) (if (isOpen) "▾ " else "▸ ") else "") + major, rupeesRound(g.line.at(month)), g.line.at(month), top,
+                color = if (major == Dashboard.NOT_SORTED) muted() else MaterialTheme.colorScheme.primary,
+            ) {
+                when {
+                    major == Dashboard.NOT_SORTED -> open(monthRange(month), CategoryFilter.Needs)
+                    g.minors.isEmpty() -> open(monthRange(month), CategoryFilter.Major(major))
+                    isOpen -> openGroups.remove(major)
+                    else -> openGroups.add(major)
                 }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(rupeesRound(Insights.setAside(p, today)), style = MaterialTheme.typography.bodyMedium)
-                    Text("kept aside by now", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (isOpen) {
+                g.minors.filter { it.at(month) != 0L }.sortedByDescending { it.at(month) }.forEach { m ->
+                    BarRow(m.minor.orEmpty(), rupeesRound(m.at(month)), m.at(month), top, sub = true) { open(monthRange(month), CategoryFilter.Minor(m.path)) }
                 }
             }
         }
-        if (policies.isNotEmpty()) {
-            Text(
-                "Keep aside ${rupeesRound(policies.sumOf { it.premiumPaise } / 12)} a month for these.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        Text("Spending by category", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
-        val months = Dashboard.months(month, 6)
-        val groups = Dashboard.matrix(rows, months, snap.tree)
-        if (groups.isEmpty()) {
-            Text("No spends in these months.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
+        if (showTable && groups.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
             SpendMatrix(groups, months) { line, m ->
                 val range = m?.let { monthRange(it) } ?: DateRange.Custom(months.last().atDay(1), months.first().atEndOfMonth())
                 val filter = when {
@@ -222,30 +206,52 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
                 open(range, filter)
             }
         }
-        Text(
-            "Tap a number to see its rows in the Ledger. Tap a group to see its categories.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(vertical = 8.dp),
-        )
 
-        Text("Money in and out by account", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
-        val accounts = Insights.accounts(rows, month).filter { it.inPaise > 0 || it.outPaise > 0 }
-        if (accounts.isEmpty()) {
-            Text("Nothing moved in ${monthLabel(month)}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // Yearly policies: how full each one's pot is.
+        SectionTitle("Yearly policies", "Add") { policyAt = -1 }
+        if (policies.isEmpty()) Hint("Add yearly payments like insurance to see when each is due and what to keep aside.")
+        val today = LocalDate.now()
+        policies.withIndex().sortedBy { Insights.nextDue(it.value, today) }.forEach { (i, p) ->
+            val aside = Insights.setAside(p, today)
+            BarRow(
+                "${p.name} · due ${Insights.nextDue(p, today).format(MON)}", "${rupeesRound(aside)} of ${rupeesRound(p.premiumPaise)}",
+                aside, p.premiumPaise, color = MaterialTheme.colorScheme.tertiary,
+            ) { policyAt = i }
         }
+        if (policies.isNotEmpty()) Hint("Keep aside ${rupeesRound(policies.sumOf { it.premiumPaise } / 12)} a month for these.")
+
+        // Accounts: in and out of each, on one scale.
+        SectionTitle("By account")
+        val accounts = Insights.accounts(rows, month).filter { it.inPaise > 0 || it.outPaise > 0 }
+        if (accounts.isEmpty()) Hint("Nothing moved in ${monthLabel(month)}.")
+        val most = accounts.maxOfOrNull { maxOf(it.inPaise, it.outPaise) } ?: 1
         accounts.forEach { a ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                Text(a.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("in ${rupeesRound(a.inPaise)}  ·  out ${rupeesRound(a.outPaise)}", style = MaterialTheme.typography.bodySmall)
+            Column(Modifier.padding(vertical = 8.dp)) {
+                Row {
+                    Text(a.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("+${rupeesRound(a.inPaise)}  −${rupeesRound(a.outPaise)}", style = MaterialTheme.typography.bodySmall, color = muted())
+                }
+                Spacer(Modifier.height(4.dp))
+                Track(a.inPaise, most, color = MaterialTheme.colorScheme.tertiary, height = 4)
+                Spacer(Modifier.height(2.dp))
+                Track(a.outPaise, most, color = MaterialTheme.colorScheme.primary, height = 4)
             }
         }
-        Text(
-            "Includes moves between your own accounts, so you can see each month's transfers from your salary account.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(vertical = 8.dp),
-        )
+
+        // Settings for this tab, out of the way at the bottom.
+        SectionTitle("Options")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Count late-month salary in the next month", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            Switch(checked = salaryEarly, onCheckedChange = { on -> salaryEarly = on; save { setSalaryEarly(on) } })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Budget signals", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            Insights.Sensitivity.entries.forEach { o ->
+                FilterChip(selected = sens == o, onClick = { sens = o; save { setSensitivity(o) } }, label = { Text(o.label) })
+            }
+        }
+        Hint("Transfers between your accounts, card bills, pass-through money and repayments never count as money in or out.")
+        Spacer(Modifier.height(24.dp))
     }
 
     policyAt?.let { at ->
@@ -272,20 +278,10 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
 }
 
 @Composable
-private fun Figure(label: String, paise: Long, modifier: Modifier, onClick: (() -> Unit)?) {
-    Card(modifier.then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)) {
-        Column(Modifier.padding(10.dp)) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(rupeesRound(paise), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-@Composable
 private fun BudgetLine(s: BudgetStatus, advice: Insights.Advice?, onApply: (Long) -> Unit, onClick: () -> Unit) {
     val over = s.leftPaise < 0
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp)) {
-        Row {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(s.budget.major, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             Text(
                 if (over) "${rupeesRound(-s.leftPaise)} over" else "${rupeesRound(s.leftPaise)} left",
@@ -293,28 +289,24 @@ private fun BudgetLine(s: BudgetStatus, advice: Insights.Advice?, onApply: (Long
                 color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             )
         }
-        LinearProgressIndicator(
-            progress = { if (s.budgetPaise <= 0) 1f else (s.spentPaise.toFloat() / s.budgetPaise).coerceIn(0f, 1f) },
-            color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        )
-        Text(
-            "${rupeesRound(s.spentPaise)} of ${rupeesRound(s.budgetPaise)}" +
-                if (s.budget.yearly) " so far this year (${rupeesRound(s.budget.perMonthPaise)} a month, unspent carries forward)" else "",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (advice != null) {
-            val warn = advice.signal in setOf(Insights.Signal.CONTROL, Insights.Signal.SPIKE, Insights.Signal.RAISE)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "${advice.text} · ${advice.detail}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                advice.suggestPaise?.let { v -> TextButton(onClick = { onApply(v) }) { Text("Apply") } }
+        Spacer(Modifier.height(4.dp))
+        Track(s.spentPaise, s.budgetPaise)
+        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "${rupeesRound(s.spentPaise)} of ${rupeesRound(s.budgetPaise)}" + if (s.budget.yearly) " this year · ${rupeesRound(s.budget.perMonthPaise)}/month" else "",
+                style = MaterialTheme.typography.bodySmall, color = muted(), modifier = Modifier.weight(1f),
+            )
+            // Quiet unless something needs a look.
+            if (advice != null && advice.signal !in setOf(Insights.Signal.ON_TRACK, Insights.Signal.LEARNING, Insights.Signal.NO_BUDGET)) {
+                val warn = advice.signal in setOf(Insights.Signal.CONTROL, Insights.Signal.SPIKE, Insights.Signal.RAISE)
+                Signal(advice.text, if (warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary)
             }
+        }
+        advice?.suggestPaise?.let { v ->
+            Text(
+                "Apply", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onApply(v) }.padding(vertical = 8.dp),
+            )
         }
     }
 }
@@ -323,30 +315,32 @@ private fun BudgetLine(s: BudgetStatus, advice: Insights.Advice?, onApply: (Long
 @Composable
 private fun PaceCard(p: Insights.Pace) {
     val ink = MaterialTheme.colorScheme.primary
-    val even = MaterialTheme.colorScheme.outline
+    val even = MaterialTheme.colorScheme.outlineVariant
     val over = p.projectedPaise > p.budgetPaise
-    Card(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-        Column(Modifier.padding(12.dp)) {
-            Text("${rupeesRound(p.spentPaise)} in ${p.day} day${if (p.day > 1) "s" else ""}", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "On pace for ${rupeesRound(p.projectedPaise)} by month end, against ${rupeesRound(p.budgetPaise)} budgeted",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+    Column(Modifier.fillMaxWidth().padding(top = 24.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Pace", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Signal(
+                "${rupeesRound(p.projectedPaise)} by month end",
+                if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
             )
-            Canvas(Modifier.fillMaxWidth().height(72.dp).padding(top = 8.dp)) {
-                val top = maxOf(p.budgetPaise, p.projectedPaise, 1L).toFloat()
-                fun x(day: Int) = size.width * day / p.days
-                fun y(v: Long) = size.height * (1 - v / top)
-                drawLine(even, Offset(0f, size.height), Offset(size.width, y(p.budgetPaise)), strokeWidth = 2f,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f)))
-                val path = Path().apply {
-                    moveTo(0f, size.height)
-                    p.cumulative.forEachIndexed { i, v -> lineTo(x(i + 1), y(v)) }
-                }
-                drawPath(path, ink, style = Stroke(width = 4f))
-            }
-            Text("Dashed line: an even spend to the budget.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        Canvas(Modifier.fillMaxWidth().height(64.dp).padding(top = 8.dp)) {
+            val top = maxOf(p.budgetPaise, p.projectedPaise, 1L).toFloat()
+            fun x(day: Int) = size.width * day / p.days
+            fun y(v: Long) = size.height * (1 - v / top)
+            drawLine(even, Offset(0f, size.height), Offset(size.width, y(p.budgetPaise)), strokeWidth = 3f,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f)))
+            val path = Path().apply {
+                moveTo(0f, size.height)
+                p.cumulative.forEachIndexed { i, v -> lineTo(x(i + 1), y(v)) }
+            }
+            drawPath(path, ink, style = Stroke(width = 5f))
+        }
+        Text(
+            "${rupeesRound(p.spentPaise)} so far · budget ${rupeesRound(p.budgetPaise)} (dashed)",
+            style = MaterialTheme.typography.bodySmall, color = muted(), modifier = Modifier.padding(top = 4.dp),
+        )
     }
 }
 
@@ -391,6 +385,7 @@ private val NAME_W = 150.dp
 private val CELL_W = 84.dp
 private val CELL_H = 40.dp
 private val SHORT = DateTimeFormatter.ofPattern("MMM yy", IN)
+private val MON = DateTimeFormatter.ofPattern("MMM", IN)
 
 /**
  * Groups down the side, months across (newest first), a total column and row. The name column stays put
