@@ -99,14 +99,13 @@ fun SetupScreen(onDone: () -> Unit) {
         }
         when (step) {
             Step.WELCOME -> {
-                Text("Welcome to Paisa", style = MaterialTheme.typography.headlineMedium)
+                Text("Welcome to Amanat", style = MaterialTheme.typography.headlineMedium)
                 Text(
-                    "Paisa reads your bank and card SMS on this phone and turns them into a list of spends, with categories. " +
-                        "If you like, it keeps a copy in a Google Sheet of your own.",
+                    "Kept in trust. Amanat reads your bank and card SMS on this phone and turns them into a list of spends, with categories.",
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(
-                    "Nothing goes to any server of ours: your data stays on this phone and in your own Google Drive.",
+                    "No servers of ours and no account needed. Your data stays on this phone. If you like, Personal Sheet sync can copy your spends to your own Google Sheet.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -124,20 +123,21 @@ fun SetupScreen(onDone: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Try sample data first") }
                 Text(
-                    "Sample data is made up. It shows what Paisa looks like after a few months, and is wiped when you exit.",
+                    "Sample data is made up. It shows what Amanat looks like after a few months, and is wiped when you exit.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Step.SMS -> {
-                Text("Allow Paisa to read bank SMS", style = MaterialTheme.typography.headlineSmall)
+                Text("Your data stays on your phone", style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "Paisa needs SMS access to find messages from your bank and card company about money spent or received. " +
-                        "It keeps only those, on this phone, encrypted. OTPs, offers and personal messages are skipped and never stored or sent anywhere.",
+                    "Allow SMS access so Amanat can read bank and card alerts and organise your spending. " +
+                        "Everything is read on this phone, and the SMS text never leaves it. Only bank and card alerts are kept, encrypted. " +
+                        "OTPs, offers and personal messages are skipped and never stored or sent anywhere.",
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(
-                    "If you sign in with Google in step 3, the spends it finds (date, amount, account, merchant, category) are copied to your own sheet. " +
+                    "Only if you turn on Personal Sheet sync in step 3, the spends it finds (date, amount, account, merchant, category) are copied to your own Google Sheet. " +
                         "The SMS text itself never leaves the phone.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -146,7 +146,7 @@ fun SetupScreen(onDone: () -> Unit) {
                     onClick = { error = null; smsLauncher.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)) },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                ) { Text(if (busy) "Reading your SMS…" else "Allow SMS access") }
+                ) { Text(if (busy) "Organising your bank alerts on this phone…" else "Allow SMS access") }
                 TextButton(onClick = { error = null; step = Step.NAME }) { Text("Skip for now") }
             }
             Step.NAME -> {
@@ -170,14 +170,14 @@ fun SetupScreen(onDone: () -> Unit) {
                 ) { Text("Next") }
             }
             Step.GOOGLE -> {
-                Text("Keep a copy in Google Sheets", style = MaterialTheme.typography.headlineSmall)
+                Text("Personal Sheet sync (optional)", style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "Sign in with Google and Paisa makes a sheet called \"Paisa\" in your Google Drive, then keeps it up to date. " +
-                        "You can open it on a laptop, change categories there, and share it with your partner.",
+                    "Want a copy of your spends in your own Google Sheet? Sign in with Google and Amanat makes a sheet called \"Amanat\" in your Google Drive, then updates it when you tap Sync. " +
+                        "You can open it on a laptop, change categories there, and share it with your partner. Spends go only to your sheet, never to us.",
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(
-                    "Paisa can only see the files it makes. It can't see anything else in your Drive.",
+                    "Amanat can only see the files it makes. It can't see anything else in your Drive.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -190,7 +190,7 @@ fun SetupScreen(onDone: () -> Unit) {
             Step.DONE -> {
                 Text("You're set", style = MaterialTheme.typography.headlineMedium)
                 Text(
-                    (if (sheetMade) "Your Paisa sheet is in your Google Drive. Tap Sync on the Ledger any time to update it. " else "") +
+                    (if (sheetMade) "Your Amanat sheet is in your Google Drive. Tap Sync on the Ledger any time to update it. " else "") +
                         "New bank and card SMS show up in the Ledger as they arrive. Rows with \"Needs category\" are waiting for you to pick one.",
                     style = MaterialTheme.typography.bodyLarge,
                 )

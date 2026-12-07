@@ -146,7 +146,7 @@ fun LockedScreen(onUnlock: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(Icons.Outlined.Lock, contentDescription = null)
-        Text("Paisa is locked", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 16.dp))
+        Text("Amanat is locked", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 16.dp))
         Button(onClick = onUnlock, modifier = Modifier.padding(top = 24.dp)) { Text("Unlock") }
     }
 }
@@ -159,13 +159,13 @@ private fun LastCrashDialog() {
     val text = trace ?: return
     androidx.compose.material3.AlertDialog(
         onDismissRequest = { app.paisa.CrashLog.clear(context); trace = null },
-        title = { Text("Paisa closed unexpectedly last time") },
+        title = { Text("Amanat closed unexpectedly last time") },
         text = { Text("Share the error report so it can be fixed. It contains no SMS or amounts.") },
         confirmButton = {
             androidx.compose.material3.TextButton(onClick = {
                 val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(android.content.Intent.EXTRA_SUBJECT, "Paisa error report")
+                    putExtra(android.content.Intent.EXTRA_SUBJECT, "Amanat error report")
                     putExtra(android.content.Intent.EXTRA_TEXT, text)
                 }
                 context.startActivity(android.content.Intent.createChooser(send, "Share error report"))

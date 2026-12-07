@@ -57,10 +57,13 @@ class SampleModeTest {
     }
 
     @Test fun syncIsOffWithSampleData() {
-        PlanStore.real(ctx).setSetting(PlanStore.SYNC_URL, "https://script.google.com/macros/s/x/exec")
+        PlanStore.real(ctx).setSetting(PlanStore.SHEET_ID, "sheet-1")
+        val noGoogle = SheetsApi("tok", object : SheetsApi.Http {
+            override fun call(method: String, url: String, token: String, body: String?): String { fail("must not call Google"); return "" }
+        })
         SampleMode.enter(ctx, LocalDate.of(2026, 12, 18))
         try {
-            SheetSyncClient.run(ctx) { _, _ -> fail("must not post"); "" }
+            SheetSyncClient.runGoogle(ctx, "tok", noGoogle)
             fail("expected SyncError")
         } catch (e: SheetSyncClient.SyncError) {
             assertTrue(e.message!!.contains("sample", ignoreCase = true))

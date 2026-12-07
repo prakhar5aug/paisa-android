@@ -10,7 +10,6 @@ import app.paisa.budget.RowNote
 import app.paisa.budget.RowOverride
 import app.paisa.budget.Settlement
 import app.paisa.budget.Share
-import java.util.UUID
 
 /** The user's own choices: row notes, payee rules, categories from the Sheet, sync state, settings. */
 class PlanStore private constructor(private val paisa: PaisaDb) {
@@ -170,11 +169,6 @@ class PlanStore private constructor(private val paisa: PaisaDb) {
         buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) }
     }
 
-    /** Fingerprint of each row as last sent, by dedupe key (rows sent by an older script have none). */
-    fun sentHashes(): Map<String, String> = db.query("SELECT dedupe_key, sent_hash FROM sync_state WHERE sent_hash IS NOT NULL").use { c ->
-        buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) }
-    }
-
     /** Saves notes from the Sheet and the new sync state in one go. [hashes] holds each sent row's fingerprint (null: send it again next time). */
     fun applySync(notes: Map<String, RowNote>, sent: Map<String, String>, removed: List<String>, hashes: Map<String, String?> = emptyMap()) {
         db.beginTransaction()
@@ -233,12 +227,8 @@ class PlanStore private constructor(private val paisa: PaisaDb) {
         setSetting(BUDGETS, a.toString())
     }
 
-    /** Secret shared with the Sheet's sync script; made once per install. */
-    fun syncKey(): String = setting(SYNC_KEY) ?: UUID.randomUUID().toString().replace("-", "").also { setSetting(SYNC_KEY, it) }
-
     companion object {
         const val SYNC_URL = "sync_url"
-        const val SYNC_KEY = "sync_key"
         const val LAST_SYNC = "last_sync"
         const val SYNC_FROM = "sync_from"
         const val SMALL_UPI = "small_upi_paise"

@@ -56,7 +56,6 @@ class PaisaDbTest {
         p.applySync(mapOf("k2" to RowNote(null, RowOverride.TRANSFER)), mapOf("k1" to "Food", "k3" to "MF"), listOf("k3"))
         assertEquals(mapOf("k1" to "Food"), p.synced())
         assertEquals(RowNote(null, RowOverride.TRANSFER), p.notes()["k2"])
-        assertEquals(p.syncKey(), p.syncKey())
     }
 
     @Test fun budgetLinesFromVersion019BecomeCategories() {

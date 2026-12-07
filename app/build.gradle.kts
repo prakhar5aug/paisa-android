@@ -11,7 +11,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "app.paisa"
+        applicationId = "app.amanat"
         minSdk = 34 // Android 14
         targetSdk = 36 // Android 16, required by Google Play since 31 Aug 2026
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
