@@ -105,7 +105,7 @@ class GoogleSheetSyncTest {
         val api = SheetsApi("tok", google)
 
         val first = SheetSyncClient.createSheet(ctx, "tok", "asha@example.com", api)
-        assertEquals("Paisa (Asha)", google.title)
+        assertEquals("Amanat (Asha)", google.title)
         assertEquals(listOf("Spends", "Categories", "Setup", "Accounts", "Loans", "Policies"), google.tabs.keys.toList())
         assertEquals(2, first.added)
         val spends = google.tabs.getValue("Spends")

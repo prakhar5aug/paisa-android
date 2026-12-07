@@ -155,7 +155,10 @@ fun LedgerScreen() {
         scope.launch {
             val google = withContext(Dispatchers.IO) { runCatching { SheetSyncClient.usesGoogle(context) }.getOrDefault(false) }
             if (google && !SampleMode.active) googleSync()
-            else showSync(withContext(Dispatchers.IO) { runCatching { SheetSyncClient.run(context) } })
+            else showSync(Result.failure(SheetSyncClient.SyncError(
+                if (SampleMode.active) "Sync is off while sample data is shown. Tap Exit at the top to go back to your own data."
+                else "Personal Sheet sync is off. Turn it on in Settings to copy your spends to your own Google Sheet.",
+            )))
         }
     }
 
@@ -249,7 +252,7 @@ fun LedgerScreen() {
             }
         }
         if (snap == null) {
-            Text("Reading your SMS…", style = MaterialTheme.typography.bodyMedium)
+            Text("Organising your bank alerts on this phone… No internet used.", style = MaterialTheme.typography.bodyMedium)
         } else if (showReview) {
             ReviewList(snap.unrecognised)
         } else if (showHolding) {
@@ -511,11 +514,11 @@ private fun ReviewList(items: List<RawSms>) {
 @Composable
 private fun Disclosure(askedOnce: Boolean, error: String?, onAllow: () -> Unit, onOpenSettings: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
-        Text("Let Paisa read bank SMS", style = MaterialTheme.typography.headlineSmall)
+        Text("Your data stays on your phone", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Paisa keeps only SMS from banks and card issuers that mention an amount, such as debits, " +
+            "Amanat keeps only SMS from banks and card issuers that mention an amount, such as debits, " +
                 "credits and card spends. OTPs, offers and personal messages are ignored and never saved. " +
-                "Kept messages stay on this phone.",
+                "Everything is read on this phone, and the SMS text never leaves it.",
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(top = 12.dp),
         )
@@ -540,7 +543,7 @@ private fun share(context: Context, rows: List<RawSms>) {
     val text = rows.sortedBy { it.receivedAt }.joinToString("\n\n") { "${it.sender} | ${format(it.receivedAt)}\n${it.body}" }
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, "Paisa SMS to review")
+        putExtra(Intent.EXTRA_SUBJECT, "Amanat SMS to review")
         putExtra(Intent.EXTRA_TEXT, text)
     }
     context.startActivity(Intent.createChooser(send, "Share SMS"))

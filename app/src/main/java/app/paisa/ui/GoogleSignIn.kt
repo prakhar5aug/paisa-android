@@ -46,7 +46,7 @@ fun rememberGoogleSignIn(onGranted: (GoogleAccess.Auth.Granted) -> Unit, onError
 internal fun signInMessage(t: Throwable): String {
     val code = (t as? ApiException)?.statusCode
     return when (code) {
-        CommonStatusCodes.DEVELOPER_ERROR -> "This copy of Paisa isn't registered with Google yet, so sign-in can't work. (Google Cloud setup: Android client with this app's package name and signing key.)"
+        CommonStatusCodes.DEVELOPER_ERROR -> "This copy of Amanat isn't registered with Google yet, so sign-in can't work. (Google Cloud setup: Android client with this app's package name and signing key.)"
         CommonStatusCodes.NETWORK_ERROR -> "No internet connection. Try again when you're online."
         CommonStatusCodes.SIGN_IN_REQUIRED -> "Add a Google account to this phone first (Settings, Passwords & accounts)."
         else -> "Google sign-in failed: ${t.message ?: t.javaClass.simpleName}"

@@ -1,9 +1,5 @@
 package app.paisa.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,15 +7,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,31 +39,23 @@ import app.paisa.data.deletedRows
 import app.paisa.data.restoreDeleted
 import app.paisa.data.setAccountMode
 import app.paisa.data.PlanStore
-import app.paisa.data.SheetSyncClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-/** Settings tab: Google Sheet sync setup, categories from the sheet, "always" rules, and storage. */
+/** Settings tab: Personal Sheet sync, categories from the sheet, "always" rules, and storage. */
 @Composable
 fun SettingsScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var bump by remember { mutableIntStateOf(0) }
     val snap = rememberSnapshot(bump)
-    var url by remember { mutableStateOf("") }
-    var savedUrl by remember { mutableStateOf("") }
-    var lastSync by remember { mutableStateOf<String?>(null) }
-    var note by remember { mutableStateOf<String?>(null) }
     var syncFrom by remember { mutableStateOf<LocalDate?>(null) }
     var pickFrom by remember { mutableStateOf(false) }
-    var confirmRestart by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
     var cutoff by remember { mutableStateOf("") }
     var owner by remember { mutableStateOf("") }
     var savedOwner by remember { mutableStateOf("") }
@@ -83,11 +68,8 @@ fun SettingsScreen() {
             deletedCount = p.deletedRows().size
             cutoff = typedRupees(p.smallUpiPaise())
             savedOwner = p.owner()
-            savedUrl = p.setting(PlanStore.SYNC_URL).orEmpty()
-            lastSync = p.setting(PlanStore.LAST_SYNC)
             syncFrom = p.syncFrom()
         }
-        if (url.isEmpty()) url = savedUrl
         if (owner.isEmpty()) owner = savedOwner
     }
 
@@ -103,58 +85,7 @@ fun SettingsScreen() {
             Text("Settings", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp))
 
             GoogleSheetSection(onChanged = { bump++ })
-            SampleSection()
 
-            var showOld by remember(savedUrl) { mutableStateOf(savedUrl.isNotEmpty()) }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 16.dp)) {
-                Text("Older setup: Apps Script link", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                TextButton(onClick = { showOld = !showOld }) { Text(if (showOld) "Hide" else "Show") }
-            }
-            if (showOld) {
-                Text(
-                    "For a sheet you set up yourself: the phone sends rows through a small Apps Script you add to that sheet. " +
-                        "Signing in with Google above is simpler and needs no script. Change a category in the sheet and the next sync brings it back here.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    "One-time setup:\n" +
-                        "1. Tap Copy setup script below.\n" +
-                        "2. Open the sheet on a computer, choose Extensions, then Apps Script. Delete what is there, paste, and save.\n" +
-                        "3. Choose Deploy, then New deployment, type Web app. Execute as: Me. Who has access: Anyone. Deploy and allow access.\n" +
-                        "4. Copy the web app link (ends in /exec), paste it below and tap Save.",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    OutlinedButton(onClick = {
-                        scope.launch {
-                            val key = withContext(Dispatchers.IO) { PlanStore.get(context).syncKey() }
-                            copy(context, SheetSyncClient.script(key))
-                            note = "Script copied. It has this phone's key in it."
-                        }
-                    }) { Text("Copy setup script") }
-                }
-                OutlinedTextField(
-                    url, { url = it.trim() },
-                    label = { Text("Sheet sync link") },
-                    singleLine = true,
-                    isError = url.isNotEmpty() && !url.startsWith("https://script.google.com/"),
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(
-                        enabled = url != savedUrl && (url.isEmpty() || url.startsWith("https://script.google.com/")),
-                        onClick = { io { it.setSetting(PlanStore.SYNC_URL, url) }; note = "Link saved. Tap Sync on the Ledger tab." },
-                    ) { Text("Save") }
-                    Text(
-                        lastSync?.let { "Last synced " + DateTimeFormatter.ofPattern("d MMM, h:mm a", IN).format(Instant.parse(it).atZone(ZoneId.systemDefault())) }
-                            ?: if (savedUrl.isEmpty()) "Not set up" else "Not synced yet",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(start = 12.dp),
-                    )
-                }
-            }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text("Sync from: " + (syncFrom?.format(DateTimeFormatter.ofPattern("d MMM yyyy", IN)) ?: "all dates"), style = MaterialTheme.typography.bodyMedium)
@@ -166,10 +97,8 @@ fun SettingsScreen() {
                 }
                 TextButton(onClick = { pickFrom = true }) { Text("Change") }
             }
-            if (savedUrl.isNotEmpty()) OutlinedButton(enabled = !busy, onClick = { confirmRestart = true }, modifier = Modifier.padding(top = 4.dp)) {
-                Text(if (busy) "Starting again…" else "Start sync again")
-            }
-            note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+            SampleSection()
+            BackupSection(onImported = { bump++ })
 
             Text("Whose phone is this", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
             Text(
@@ -278,33 +207,6 @@ fun SettingsScreen() {
             io { if (d == null) it.clearSetting(PlanStore.SYNC_FROM) else it.setSetting(PlanStore.SYNC_FROM, d.toString()) }
         }
     }
-    if (confirmRestart) {
-        AlertDialog(
-            onDismissRequest = { confirmRestart = false },
-            title = { Text("Start sync again?") },
-            text = {
-                Text(
-                    "This removes every row this phone added to the sheet's Spends tab, then sends them again from " +
-                        (syncFrom?.format(DateTimeFormatter.ofPattern("d MMM yyyy", IN)) ?: "the first SMS") +
-                        ". Category changes you made in the sheet for those rows are lost; the ones made in the app stay. " +
-                        "Rows you typed into the sheet yourself are not touched.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmRestart = false
-                    busy = true
-                    scope.launch {
-                        val r = withContext(Dispatchers.IO) { runCatching { SheetSyncClient.startAgain(context) } }
-                        note = r.fold({ "Started again: ${it.added} rows sent." }, { it.message ?: "Could not start again." })
-                        busy = false
-                        bump++
-                    }
-                }) { Text("Start again") }
-            },
-            dismissButton = { TextButton(onClick = { confirmRestart = false }) { Text("Cancel") } },
-        )
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -325,9 +227,4 @@ private fun SyncFromDialog(current: LocalDate?, onDismiss: () -> Unit, onPick: (
             }
         },
     ) { DatePicker(state = state) }
-}
-
-private fun copy(context: Context, text: String) {
-    val cm = context.getSystemService(ClipboardManager::class.java)
-    cm.setPrimaryClip(ClipData.newPlainText("Paisa sync script", text))
 }

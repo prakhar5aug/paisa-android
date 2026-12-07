@@ -35,7 +35,7 @@ object CrashLog {
     private fun describe(error: Throwable): String {
         val out = StringWriter()
         error.printStackTrace(PrintWriter(out))
-        return "Paisa ${BuildConfig.VERSION_NAME} on Android ${android.os.Build.VERSION.RELEASE} " +
+        return "Amanat ${BuildConfig.VERSION_NAME} on Android ${android.os.Build.VERSION.RELEASE} " +
             "(${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL})\n\n" +
             out.toString().lineSequence().take(60).joinToString("\n")
     }

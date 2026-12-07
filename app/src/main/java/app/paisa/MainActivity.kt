@@ -69,7 +69,7 @@ class MainActivity : FragmentActivity() {
             },
         )
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock Paisa")
+            .setTitle("Unlock Amanat")
             .setSubtitle("Use your fingerprint, face or screen lock")
             .setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL)
             .build()

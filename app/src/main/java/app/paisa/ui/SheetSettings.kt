@@ -74,7 +74,7 @@ fun GoogleSheetSection(onChanged: () -> Unit) {
                 val r = withContext(Dispatchers.IO) {
                     runCatching {
                         when (what) {
-                            Pending.CREATE -> { SheetSyncClient.createSheet(context, g.token, g.email); "Your Paisa sheet is ready in Google Drive." }
+                            Pending.CREATE -> { SheetSyncClient.createSheet(context, g.token, g.email); "Your Amanat sheet is ready in Google Drive." }
                             Pending.SHARE -> { SheetSyncClient.share(context, g.token, shareTo); "Shared with ${shareTo.trim()}. Google has emailed them the link." }
                             Pending.NONE -> ""
                         }
@@ -91,7 +91,7 @@ fun GoogleSheetSection(onChanged: () -> Unit) {
         onError = { busy = false; pending = Pending.NONE; error = it },
     )
 
-    Text("Your Google Sheet", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+    Text("Personal Sheet sync (optional)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
     if (sample) {
         Text(
             "Sync and sharing are off while sample data is shown.",
@@ -103,14 +103,15 @@ fun GoogleSheetSection(onChanged: () -> Unit) {
     val url = sheetUrl
     if (url == null) {
         Text(
-            "Sign in with Google and Paisa makes a sheet called \"Paisa\" in your Drive and keeps it up to date when you tap Sync. " +
-                "Paisa can only see files it makes, nothing else in your Drive.",
+            "Off. Your data stays on this phone. To keep a copy of your spends in your own Google Sheet, sign in with Google: " +
+                "Amanat makes a sheet called \"Amanat\" in your Drive and updates it when you tap Sync. Spends go only to your sheet, never to us, " +
+                "and Amanat can only see files it makes, nothing else in your Drive.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (hasScript) {
             Text(
-                "You already sync through an Apps Script link. Signing in makes a new, separate sheet and the phone switches to it.",
+                "The old Apps Script sync link is no longer used. Sign in with Google to keep syncing: it makes a new sheet, and your old sheet stays in your Drive.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(top = 4.dp),
@@ -123,7 +124,7 @@ fun GoogleSheetSection(onChanged: () -> Unit) {
         ) { Text(if (busy) "Making your sheet…" else "Sign in with Google") }
     } else {
         Text(
-            "Syncing to your own Paisa sheet" + (email?.let { " ($it)" } ?: "") + ".",
+            "On. Copying spends to your own Amanat sheet" + (email?.let { " ($it)" } ?: "") + ".",
             style = MaterialTheme.typography.bodyMedium,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
@@ -163,7 +164,7 @@ fun GoogleSheetSection(onChanged: () -> Unit) {
         AlertDialog(
             onDismissRequest = { confirmOut = false },
             title = { Text("Sign out of Google?") },
-            text = { Text("This phone stops syncing to your Paisa sheet. The sheet stays in your Google Drive, and your data stays on this phone.") },
+            text = { Text("This phone stops syncing to your Amanat sheet. The sheet stays in your Google Drive, and your data stays on this phone.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmOut = false
@@ -188,7 +189,7 @@ fun SampleSection() {
     var busy by remember { mutableStateOf(false) }
     Text("Sample data", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
     Text(
-        "Shows three months of made-up spends, so you can see every screen or show Paisa to someone. " +
+        "Shows three months of made-up spends, so you can see every screen or show Amanat to someone. " +
             "It uses a separate store: your own data isn't changed, and new SMS keep arriving into it in the background.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
