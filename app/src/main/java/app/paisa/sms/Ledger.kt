@@ -5,6 +5,7 @@ import app.paisa.budget.CategoryTree
 import app.paisa.budget.CategoryDef
 import app.paisa.budget.Classified
 import app.paisa.budget.Classifier
+import app.paisa.budget.Confirmations
 import app.paisa.budget.Entry
 import app.paisa.budget.Holding
 import app.paisa.budget.Owed
@@ -92,6 +93,11 @@ object Ledger {
                 ParseResult.Unrecognised -> { status[sms.rawId] = "needs_review"; unrecognised += sms }
             }
         }
+        // A fund confirmation drops out once its bank debit SMS is here, so the money counts once.
+        val kept = Confirmations.resolve(parsed.map { Entry(it.third, it.first) }).associateBy { it.key }
+        duplicates += parsed.size - kept.size
+        parsed.retainAll { it.third in kept }
+        parsed.replaceAll { Triple(kept.getValue(it.third).txn, it.second, it.third) }
         val byId = all.associateBy { it.rawId }
         store.setParsed(status.filter { (id, v) -> byId[id]?.parsed != v })
 

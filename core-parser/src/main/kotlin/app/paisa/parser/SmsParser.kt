@@ -186,6 +186,11 @@ object SmsParser {
             SmsTxn("SBI", ACCOUNT, g[1].takeLast(4), date(g[4]), if (g[2].equals("debited", true)) DEBIT else CREDIT,
                 paise(g[3]), counterparty = g[5].trim(), reference = g[6], channel = "TRANSFER")
         },
+        // Mutual fund purchase confirmation: no account or date in the text, so it waits for the bank debit SMS.
+        Template(SBI, "Transaction of Rs\\.? ?$A for (.+?) with reference no\\. (\\S+) is Successful") { g, received ->
+            SmsTxn("SBI", ACCOUNT, null, received, DEBIT, paise(g[1]), counterparty = g[2].trim(), reference = g[3],
+                channel = "MF", confirmationOnly = true)
+        },
         Template(SBI, "Your A/C X*(\\d+) Credited INR $A on (\\S+) -(.+?)\\. Avl Bal INR $A") { g, _ ->
             SmsTxn("SBI", ACCOUNT, g[1].takeLast(4), date(g[3]), CREDIT, paise(g[2]), paise(g[5]),
                 counterparty = g[4].substringAfter(" from ").trim(), channel = "TRANSFER")
@@ -257,7 +262,6 @@ object SmsParser {
         IgnoreRule(SBI, "bill (?:for|of) .*(?:is due|is generated)|Bill of .* is generated", "mutual fund bill reminder"),
         IgnoreRule(INDUSIND, "EMI option", "EMI offer"),
         IgnoreRule(null, "to be debited from .* as per Standing Instruction|is due by .*Standing Instruction", "upcoming auto-pay notice (the real debit SMS follows)"),
-        IgnoreRule(SBI, "Transaction of Rs\\.? ?[0-9,.]+ for .+ with reference no\\. \\S+ is Successful", "mutual fund purchase confirmation (the bank debit is counted)"),
         IgnoreRule(null, "(?:Pay )?Total Amount Due of .* (?:by|before) |Minimum Amount Due of .* by ", "card bill due reminder"),
         IgnoreRule(null, "requested for|requesting a payment|To make a payment|complete your .* transaction|Pay now|click on the link", "payment request link"),
     )

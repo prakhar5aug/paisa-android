@@ -26,6 +26,11 @@ data class SmsTxn(
     val isCardBillPayment: Boolean = false,
     /** Credit card only: the available limit the SMS reports, if any. Not part of the dedupe key. */
     val availableLimitPaise: Long? = null,
+    /**
+     * A confirmation that names no account (e.g. a mutual fund purchase "is Successful"). It stands in for the
+     * bank debit until that SMS arrives, is dropped when it does, and asks the user to confirm meanwhile.
+     */
+    val confirmationOnly: Boolean = false,
 ) {
     /** Stable id of the account this belongs to, e.g. "ICICI-CREDIT_CARD-6002". */
     val accountKey: String get() = "$bank-$instrument-${last4 ?: "NA"}"

@@ -417,9 +417,16 @@ class SmsParserTest {
         "ICICI", CREDIT_CARD, "1234", "2026-12-06", DEBIT, 179_925, counterparty = "Example Software", channel = "AUTOPAY",
     )
 
+    @Test fun sbiFundPurchaseIsConfirmationOnly() {
+        val t = txn("AX-SBIINB-S", "Transaction of Rs. 5520.00 for SBI Example Fund with reference no. SB000000000000000001 is Successful-SBI")
+        assertEquals(552_000L, t.amountPaise)
+        assertEquals(received, t.date)
+        assertEquals("SBI Example Fund", t.counterparty)
+        assertTrue(t.confirmationOnly)
+    }
+
     @Test fun ignoresNoticesThatRepeatACountedPayment() {
         assertIgnored("BP-ICICIT-T", "Payment of INR 1799.25 towards Merchant Example Software to be debited from ICICI Bank Credit Card 1234, as per Standing Instruction Abc123XyZ, is due by 06/12/2026. To cancel this debit or your Standing Instructions, visit www.icici.bank.in - Personal - Cards - Manage Standing Instructions. Call 1800 1080 for queries.")
-        assertIgnored("AX-SBIINB-S", "Transaction of Rs. 5520.00 for SBI Example Fund with reference no. SB000000000000000001 is Successful-SBI")
         assertIgnored("VD-HDFCLI-S", "Dear Customer, We thank you for your payment of INR 40767 towards  policy no. 10000001 and securing your family's financial future. The payment receipt is subject to realisation of funds. You may download the receipt within the next 2-3 working days from https://example.com/r -PY_HDFC Life")
     }
 }
