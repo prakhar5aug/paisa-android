@@ -402,4 +402,24 @@ class SmsParserTest {
         val r = SmsParser.parse("AX-ICICIT-S", "Pay Total Amount Due of Rs 11,023.00 or Minimum Amount Due of Rs 560.00 by 08-Dec-26 towards ICICI Bank Credit Card XX4008. Delay/Non-payment is reported to Credit Bureaus. Ignore if paid.", LocalDate.of(2026, 12, 1))
         assertTrue(r is ParseResult.Ignored)
     }
+
+    // ---------- Reported 2026-12-07 (anonymised) ----------
+
+    @Test fun indusIndCardSpend() = check(
+        "AX-INDUSB-S",
+        "INR 1,409.00 spent on IndusInd Card XX1111 on 06-12-2026 09:05:12 pm at FOODPLACE. Avl Lmt: INR 5,98,591.36. To dispute, call 18602677777/SMS BLOCK 1111 to 5676757",
+        "INDUSIND", CREDIT_CARD, "1111", "2026-12-06", DEBIT, 140_900, counterparty = "FOODPLACE", channel = "CARD",
+    )
+
+    @Test fun iciciCardStandingInstructionProcessed() = check(
+        "BP-ICICIT-T",
+        "We have successfully processed payment of INR 1799.25 to Merchant Example Software, as per Standing Instruction Abc123XyZ on 06/12/2026 for ICICI Bank Credit Card 1234. To manage your Standing Instructions, visit www.icici.bank.in - Personal - Cards - Manage Standing Instructions. Call 1800 1080 for queries.",
+        "ICICI", CREDIT_CARD, "1234", "2026-12-06", DEBIT, 179_925, counterparty = "Example Software", channel = "AUTOPAY",
+    )
+
+    @Test fun ignoresNoticesThatRepeatACountedPayment() {
+        assertIgnored("BP-ICICIT-T", "Payment of INR 1799.25 towards Merchant Example Software to be debited from ICICI Bank Credit Card 1234, as per Standing Instruction Abc123XyZ, is due by 06/12/2026. To cancel this debit or your Standing Instructions, visit www.icici.bank.in - Personal - Cards - Manage Standing Instructions. Call 1800 1080 for queries.")
+        assertIgnored("AX-SBIINB-S", "Transaction of Rs. 5520.00 for SBI Example Fund with reference no. SB000000000000000001 is Successful-SBI")
+        assertIgnored("VD-HDFCLI-S", "Dear Customer, We thank you for your payment of INR 40767 towards  policy no. 10000001 and securing your family's financial future. The payment receipt is subject to realisation of funds. You may download the receipt within the next 2-3 working days from https://example.com/r -PY_HDFC Life")
+    }
 }
