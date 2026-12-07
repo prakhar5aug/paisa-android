@@ -84,6 +84,10 @@ object Insights {
         val evenPaise: Long get() = budgetPaise * day / days
         /** Month-end spend at today's rate. */
         val projectedPaise: Long get() = if (day == 0) 0 else spentPaise * days / day
+        /** Days left in the month, today included. */
+        val daysLeft: Int get() = days - day + 1
+        /** What can still go out each day, today included, to end on budget. Below zero once over. */
+        val perDayPaise: Long get() = (budgetPaise - spentPaise) / daysLeft
     }
 
     fun pace(rows: List<Classified>, budgets: List<Budget>, today: LocalDate): Pace? {
@@ -100,6 +104,20 @@ object Insights {
         val cumulative = (1..today.dayOfMonth).map { d -> run += byDay[d] ?: 0; run }
         return Pace(monthly.sumOf { it.paise }, today.dayOfMonth, month.lengthOfMonth(), cumulative)
     }
+
+    // ---------- payees ----------
+
+    data class Payee(val name: String, val paise: Long, val count: Int)
+
+    /** The month's biggest payees by spend, by the name in the SMS (case ignored). Rows without a name are left out. */
+    fun payees(rows: List<Classified>, month: YearMonth, top: Int = 5): List<Payee> =
+        rows.filter { it.kind == RowKind.SPEND && YearMonth.from(it.txn.date) == month }
+            .mapNotNull { r -> r.txn.counterparty?.trim()?.takeIf { it.isNotEmpty() }?.let { it to r } }
+            .groupBy { it.first.lowercase() }
+            .map { (_, v) -> Payee(v.first().first, v.sumOf { it.second.budgetPaise }, v.size) }
+            .filter { it.paise > 0 }
+            .sortedByDescending { it.paise }
+            .take(top)
 
     // ---------- yearly policies ----------
 
