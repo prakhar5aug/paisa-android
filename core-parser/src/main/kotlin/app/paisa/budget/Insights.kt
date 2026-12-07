@@ -47,9 +47,9 @@ object Insights {
         return Advice(Signal.ON_TRACK, "On track", "Usual swing ±${r(band)}")
     }
 
-    /** One major's spends for each month from [from] to [to], oldest first. */
-    fun history(rows: List<Classified>, major: String, from: YearMonth, to: YearMonth): List<Long> {
-        val by = rows.filter { it.kind == RowKind.SPEND && it.category?.let { c -> CategoryTree.major(c) }.equals(major, ignoreCase = true) }
+    /** One budget line's spends for each month from [from] to [to], oldest first. [lines] are all the budget lines. */
+    fun history(rows: List<Classified>, major: String, from: YearMonth, to: YearMonth, lines: Collection<String> = listOf(major)): List<Long> {
+        val by = rows.filter { it.kind == RowKind.SPEND && it.category?.let { c -> Split.lineOf(c, lines) }.equals(major, ignoreCase = true) }
             .groupBy { YearMonth.from(it.txn.date) }.mapValues { (_, v) -> v.sumOf { it.budgetPaise } }
         val out = ArrayList<Long>()
         var m = from
@@ -90,10 +90,11 @@ object Insights {
         val monthly = budgets.filter { !it.yearly && it.paise > 0 }
         if (monthly.isEmpty()) return null
         val majors = monthly.map { it.major.lowercase() }.toSet()
+        val lines = budgets.filter { it.paise > 0 }.map { it.major }
         val month = YearMonth.from(today)
         val byDay = rows.filter {
             it.kind == RowKind.SPEND && YearMonth.from(it.txn.date) == month &&
-                it.category?.let { c -> CategoryTree.major(c).lowercase() in majors } == true
+                it.category?.let { c -> Split.lineOf(c, lines)?.lowercase() in majors } == true
         }.groupBy { it.txn.date.dayOfMonth }.mapValues { (_, v) -> v.sumOf { it.budgetPaise } }
         var run = 0L
         val cumulative = (1..today.dayOfMonth).map { d -> run += byDay[d] ?: 0; run }

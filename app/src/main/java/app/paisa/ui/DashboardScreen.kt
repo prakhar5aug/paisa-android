@@ -48,13 +48,27 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.paisa.budget.Bucket
 import app.paisa.budget.Budget
+import app.paisa.budget.Split
 import app.paisa.budget.BudgetStatus
 import app.paisa.budget.CategoryTree
 import app.paisa.budget.Dashboard
 import app.paisa.budget.Insights
 import app.paisa.data.PlanStore
 import app.paisa.data.budgetsSet
+import app.paisa.data.bucketLabels
+import app.paisa.data.linePresets
+import app.paisa.data.lockedLines
+import app.paisa.data.partnerIncome
+import app.paisa.data.planIncome
+import app.paisa.data.rentalIncome
+import app.paisa.data.setBucketLabels
+import app.paisa.data.setLinePresets
+import app.paisa.data.setLockedLines
+import app.paisa.data.setPartnerIncome
+import app.paisa.data.setPlanIncome
+import app.paisa.data.setRentalIncome
 import app.paisa.data.policies
 import app.paisa.data.salaryEarly
 import app.paisa.data.setSalaryEarly
@@ -84,13 +98,25 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
     val snap = rememberSnapshot(bump) { error = it }
     var saved by remember { mutableStateOf<List<Budget>>(emptyList()) }
     var budgetsSet by remember { mutableStateOf(true) }
+    var planIncome by remember { mutableStateOf<Long?>(null) }
+    var partner by remember { mutableStateOf(0L) }
+    var rental by remember { mutableStateOf(0L) }
+    var labels by remember { mutableStateOf(Bucket.entries.associateWith { it.label }) }
+    var linePresets by remember { mutableStateOf(Split.PRESETS) }
+    var locked by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var fillNote by remember { mutableStateOf<String?>(null) }
+    var planSettings by remember { mutableStateOf(false) }
+    var confirmReset by remember { mutableStateOf(false) }
     var policies by remember { mutableStateOf<List<Insights.Policy>>(emptyList()) }
     var sens by remember { mutableStateOf(Insights.Sensitivity.NORMAL) }
     var salaryEarly by remember { mutableStateOf(true) }
     LaunchedEffect(bump) {
         withContext(Dispatchers.IO) {
             val plan = PlanStore.get(context)
-            saved = plan.budgets(); budgetsSet = plan.budgetsSet(); policies = plan.policies(); sens = plan.sensitivity(); salaryEarly = plan.salaryEarly()
+            saved = plan.budgets(); budgetsSet = plan.budgetsSet()
+            planIncome = plan.planIncome(); partner = plan.partnerIncome(); rental = plan.rentalIncome()
+            labels = plan.bucketLabels(); linePresets = plan.linePresets(); locked = plan.lockedLines()
+            policies = plan.policies(); sens = plan.sensitivity(); salaryEarly = plan.salaryEarly()
         }
     }
     fun save(block: PlanStore.() -> Unit) = scope.launch { withContext(Dispatchers.IO) { PlanStore.get(context).block() }; bump++ }
@@ -125,10 +151,16 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
         }
         val rows = snap.rows.map { it.c }
         val io = Dashboard.inOut(rows, month, salaryEarly)
-        // Until budgets are saved once, start from a split of the latest salary (or ₹1 lakh) so trends show from day one.
-        val salary = Dashboard.latestSalary(rows, salaryEarly)
-        val budgets = if (budgetsSet) saved else
-            Dashboard.starterBudgets(salary ?: Dashboard.STARTER_INCOME_PAISE).map { it.copy(major = snap.tree.findMajor(it.major) ?: it.major) }
+        // The 50-30-20 plan. Until budgets are saved once, they are its presets, so trends show from day one.
+        val plan = PlanView(rows, snap.tree, linePresets, planIncome, salaryEarly)
+        val budgets = if (budgetsSet) saved else plan.fill(emptyList()).budgets
+        /** Fill the rest: hand-set lines and lines without a preset stay as they are. */
+        fun fillRest() {
+            val keep = budgets.filter { b -> !plan.hasPreset(b.major) || (budgetsSet && b.major in locked) }
+            val f = plan.fill(keep)
+            fillNote = "Filled the rest from ${rupeesRound(plan.incomePaise)} a month." + fillOutcome(f, labels)
+            save { setBudgets(f.budgets); setLockedLines(keep.map { it.major }.toSet()) }
+        }
 
         // Hero: what went out this month, with money in and what is left beside it.
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { open(monthRange(month), CategoryFilter.Spends) }.padding(vertical = 16.dp)) {
@@ -162,19 +194,23 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
         SectionTitle("Budgets", if (budgets.isEmpty()) "Set budgets" else "Edit") { editing = true }
         val statuses = Dashboard.budgets(rows, budgets, month)
         if (statuses.isEmpty()) Hint("Set a monthly amount for each group, or a yearly one for bills like insurance.")
-        if (!budgetsSet) Hint(
-            "Starter budgets: ${rupeesRound(salary ?: Dashboard.STARTER_INCOME_PAISE)} a month " +
-                (if (salary != null) "(your latest salary)" else "(until your salary SMS arrives)") +
-                " split by a usual pattern. Tap Edit to make them your own.",
+        PlanCard(
+            plan, budgets, rows, labels, month, measuredPaise = Dashboard.salaryIn(rows, month, salaryEarly) + partner + rental,
+            partnerPaise = partner, rentalPaise = rental, spentPaise = io.outPaise, starter = !budgetsSet, note = fillNote,
+            onFill = { fillRest() }, onReset = { confirmReset = true }, onSettings = { planSettings = true },
         )
         val first = rows.minOfOrNull { YearMonth.from(it.txn.date) } ?: month
         val from = maxOf(first, month.minusMonths(11))
         statuses.forEach { s ->
-            val advice = if (s.budget.yearly || month < first) null else Insights.advise(Insights.history(rows, s.budget.major, from, month), s.budget.paise, sens)
+            val advice = if (s.budget.yearly || month < first) null else
+                Insights.advise(Insights.history(rows, s.budget.major, from, month, budgets.map { it.major }), s.budget.paise, sens)
             BudgetLine(
-                s, advice,
-                onApply = { v -> save { setBudgets(budgets.map { if (it == s.budget) it.copy(paise = v) else it }) } },
-            ) { open(if (s.budget.yearly) DateRange.Custom(month.withMonth(1).atDay(1), month.atEndOfMonth()) else monthRange(month), CategoryFilter.Major(s.budget.major)) }
+                s, advice, locked = budgetsSet && s.budget.major in locked,
+                onApply = { v -> save { setBudgets(budgets.map { if (it == s.budget) it.copy(paise = v) else it }); setLockedLines(locked + s.budget.major) } },
+            ) {
+                val filter = if (CategoryTree.SEP.trim() in s.budget.major) CategoryFilter.Minor(s.budget.major) else CategoryFilter.Major(s.budget.major)
+                open(if (s.budget.yearly) DateRange.Custom(month.withMonth(1).atDay(1), month.atEndOfMonth()) else monthRange(month), filter)
+            }
         }
 
         // Where it went this month: groups as bars, tap to see their categories.
@@ -278,25 +314,50 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
 
     if (editing) {
         val tree = snap?.tree ?: CategoryTree.builtIn
-        val rows = snap?.rows.orEmpty().map { it.c }
-        val current = if (budgetsSet) saved else
-            Dashboard.starterBudgets(Dashboard.latestSalary(rows, salaryEarly) ?: Dashboard.STARTER_INCOME_PAISE).map { it.copy(major = tree.findMajor(it.major) ?: it.major) }
-        BudgetEditor(tree.majors, current, onDismiss = { editing = false }) { list ->
+        val plan = PlanView(snap?.rows.orEmpty().map { it.c }, tree, linePresets, planIncome, salaryEarly)
+        val current = if (budgetsSet) saved else plan.fill(emptyList()).budgets
+        BudgetEditor(tree.majors + plan.rent, current, if (budgetsSet) locked else emptySet(), onDismiss = { editing = false }) { list, lockedNow ->
             editing = false
-            scope.launch {
-                withContext(Dispatchers.IO) { PlanStore.get(context).setBudgets(list) }
-                bump++
-            }
+            save { setBudgets(list); setLockedLines(lockedNow) }
+        }
+    }
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Reset all budgets?") },
+            text = { Text("Every budget line, including the ones you set yourself, goes back to its 50-30-20 share of your planned income.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReset = false
+                    val plan = PlanView(snap?.rows.orEmpty().map { it.c }, snap?.tree ?: CategoryTree.builtIn, linePresets, planIncome, salaryEarly)
+                    val current = if (budgetsSet) saved else plan.fill(emptyList()).budgets
+                    val f = plan.fill(current.filter { !plan.hasPreset(it.major) })
+                    fillNote = "All budgets reset from ${rupeesRound(plan.incomePaise)} a month." + fillOutcome(f, labels)
+                    save { setBudgets(f.budgets); setLockedLines(emptySet()) }
+                }) { Text("Reset all") }
+            },
+            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
+        )
+    }
+    if (planSettings) {
+        val tree = snap?.tree ?: CategoryTree.builtIn
+        PlanSettings(
+            planIncome, Dashboard.latestSalary(snap?.rows.orEmpty().map { it.c }, salaryEarly), partner, rental, labels, linePresets,
+            lineName = { lineLabel(resolveLine(tree, it)) },
+            onDismiss = { planSettings = false },
+        ) { income, p, r, l, presets ->
+            planSettings = false
+            save { setPlanIncome(income); setPartnerIncome(p); setRentalIncome(r); setBucketLabels(l); setLinePresets(presets.takeIf { it != Split.PRESETS }) }
         }
     }
 }
 
 @Composable
-private fun BudgetLine(s: BudgetStatus, advice: Insights.Advice?, onApply: (Long) -> Unit, onClick: () -> Unit) {
+private fun BudgetLine(s: BudgetStatus, advice: Insights.Advice?, locked: Boolean, onApply: (Long) -> Unit, onClick: () -> Unit) {
     val over = s.leftPaise < 0
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(s.budget.major, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Text((if (locked) "🔒 " else "") + lineLabel(s.budget.major), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             Text(
                 if (over) "${rupeesRound(-s.leftPaise)} over" else "${rupeesRound(s.leftPaise)} left",
                 style = MaterialTheme.typography.bodyMedium,
@@ -466,9 +527,11 @@ private fun Cell(text: String, bold: Boolean = false, alignEnd: Boolean = true, 
 
 /** One amount per group; Yearly spreads it over 12 months and carries the unspent part forward. */
 @Composable
-private fun BudgetEditor(majors: List<String>, current: List<Budget>, onDismiss: () -> Unit, onSave: (List<Budget>) -> Unit) {
+private fun BudgetEditor(majors: List<String>, current: List<Budget>, locked: Set<String>, onDismiss: () -> Unit, onSave: (List<Budget>, Set<String>) -> Unit) {
     val amounts = remember { mutableStateMapOf<String, String>().apply { current.forEach { put(it.major, typedRupees(it.paise)) } } }
     val yearly = remember { mutableStateMapOf<String, Boolean>().apply { current.forEach { put(it.major, it.yearly) } } }
+    // A line typed here is locked: Fill the rest leaves it alone. Tap the lock to let the plan fill it again.
+    val locks = remember { mutableStateMapOf<String, Boolean>().apply { locked.forEach { put(it, true) } } }
     // Budgets for groups no longer in the tree are kept so nothing set is lost.
     val names = majors + current.map { it.major }.filter { m -> majors.none { it.equals(m, ignoreCase = true) } }
     AlertDialog(
@@ -476,13 +539,13 @@ private fun BudgetEditor(majors: List<String>, current: List<Budget>, onDismiss:
         title = { Text("Budgets") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Leave a group empty for no budget.", style = MaterialTheme.typography.bodySmall)
+                Text("Leave a group empty for no budget. 🔒 marks a budget you set: Fill the rest keeps it.", style = MaterialTheme.typography.bodySmall)
                 names.forEach { m ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
                         OutlinedTextField(
                             value = amounts[m].orEmpty(),
-                            onValueChange = { amounts[m] = it },
-                            label = { Text(m, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            onValueChange = { amounts[m] = it; locks[m] = true },
+                            label = { Text(lineLabel(m), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             prefix = { Text("₹") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -494,13 +557,20 @@ private fun BudgetEditor(majors: List<String>, current: List<Budget>, onDismiss:
                             label = { Text(if (yearly[m] == true) "Yearly" else "Monthly") },
                             modifier = Modifier.padding(start = 8.dp),
                         )
+                        FilterChip(
+                            selected = locks[m] == true,
+                            onClick = { locks[m] = locks[m] != true },
+                            label = { Text("🔒") },
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
                     }
                 }
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                onSave(names.mapNotNull { m -> parseRupees(amounts[m].orEmpty())?.takeIf { it > 0 }?.let { Budget(m, it, yearly[m] == true) } })
+                val list = names.mapNotNull { m -> parseRupees(amounts[m].orEmpty())?.takeIf { it > 0 }?.let { Budget(m, it, yearly[m] == true) } }
+                onSave(list, list.map { it.major }.filter { locks[it] == true }.toSet())
             }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

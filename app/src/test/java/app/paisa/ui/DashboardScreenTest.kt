@@ -11,6 +11,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.paisa.budget.Budget
 import app.paisa.data.PaisaDb
 import app.paisa.data.PlanStore
+import app.paisa.data.lockedLines
+import app.paisa.data.setPlanIncome
 import app.paisa.sms.SmsStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -60,8 +62,25 @@ class DashboardScreenTest {
         val today = LocalDate.now()
         SmsStore.get(ctx).insert("AD-HDFCBK-S", "Spent Rs.378 On HDFC Bank Card 4321 At Swiggy On $today:20:57:43.Not You?", System.currentTimeMillis())
         compose.setContent { DashboardScreen(onOpenLedger = {}) }
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Starter budgets", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        // Food gets 2% of ₹1,00,000 until a salary SMS is seen.
-        compose.onNodeWithText(rupeesRound(1622_00) + " left").performScrollTo().assertExists()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("starter budgets", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        // Food gets its 2.9% of ₹1,00,000 until an income is set or a salary SMS is seen.
+        compose.onNodeWithText(rupeesRound(2522_00) + " left").performScrollTo().assertExists()
+    }
+
+    @Test fun fillTheRestKeepsWhatWasTypedAndSplitsTheRest() {
+        val plan = PlanStore.get(ctx)
+        plan.setBudgets(listOf(Budget("Loans & EMI", 1_08_632_00)))
+        plan.setPlanIncome(2_66_981_00)
+        assertEquals(setOf("Loans & EMI"), plan.lockedLines()) // saved before locks existed: typed by hand
+        compose.setContent { DashboardScreen(onOpenLedger = {}) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Fill the rest").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Fill the rest").performScrollTo().performClick()
+        compose.waitUntil(5_000) { plan.budgets().size > 1 }
+        val b = plan.budgets().associate { it.major to it.paise }
+        assertEquals(1_08_632_00L, b["Loans & EMI"])
+        assertEquals(9_100_00L, b["Groceries"])
+        assertEquals(53_400_00L, b["Investments"])
+        assertEquals(24_200_00L, b["Luxury/Travel"])
+        assertEquals(setOf("Loans & EMI"), plan.lockedLines())
     }
 }

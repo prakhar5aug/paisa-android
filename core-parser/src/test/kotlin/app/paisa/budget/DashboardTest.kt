@@ -93,17 +93,25 @@ class DashboardTest {
         assertEquals(150000_00L, Dashboard.inOut(all, nov, salaryEarly = true).inPaise)
     }
 
-    @Test fun starterBudgetsSplitTheIncomeAndFollowTheLatestSalary() {
-        assertEquals(100, Dashboard.STARTER_SHARES.sumOf { it.second })
-        val lakh = Dashboard.starterBudgets(Dashboard.STARTER_INCOME_PAISE)
-        assertEquals(Dashboard.STARTER_INCOME_PAISE, lakh.sumOf { it.paise })
-        assertEquals(Budget("Loans & EMI", 41000_00), lakh.first())
+    @Test fun latestSalaryAndSalaryInAMonth() {
         assertEquals(null, Dashboard.latestSalary(rows, salaryEarly = true))
         val sal = listOf(
             row("2026-09-30", 140000, RowKind.MONEY_IN, "Income › Salary", dir = Direction.CREDIT),
             row("2026-10-29", 150000, RowKind.MONEY_IN, "Income › Salary", dir = Direction.CREDIT),
         )
         assertEquals(150000_00L, Dashboard.latestSalary(sal, salaryEarly = true))
-        assertEquals(Budget("Loans & EMI", 61500_00), Dashboard.starterBudgets(150000_00).first())
+        assertEquals(150000_00L, Dashboard.salaryIn(sal, nov, salaryEarly = true))
+        assertEquals(150000_00L, Dashboard.salaryIn(sal, oct, salaryEarly = false))
+    }
+
+    @Test fun rentHasItsOwnLineApartFromItsMajor() {
+        val r = listOf(
+            row("2026-11-01", 30000, RowKind.SPEND, "Home & Maintenance › Rent"),
+            row("2026-11-02", 800, RowKind.SPEND, "Home & Maintenance › Repairs & electrician"),
+        )
+        val s = Dashboard.budgets(r, listOf(Budget("Home & Maintenance", 2000_00), Budget(Split.RENT, 30000_00)), nov)
+        assertEquals(listOf(800_00L, 30000_00L), s.map { it.spentPaise })
+        // Without a Rent line, rent counts under its major.
+        assertEquals(30800_00L, Dashboard.budgets(r, listOf(Budget("Home & Maintenance", 2000_00)), nov).single().spentPaise)
     }
 }
