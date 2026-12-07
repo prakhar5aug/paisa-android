@@ -56,6 +56,9 @@ object SmsParser {
     /** Mutual fund, NPS and EPF senders: not ledger rows, used later on the Wealth tab. */
     private val INVESTMENT_SENDERS = setOf("IPRUMF", "SBIMFD", "NPSCRA", "PTNNPS", "EPFOHO", "ISECLD")
 
+    /** Insurers: premium receipts confirm a payment already counted from the bank or card SMS. */
+    private val INSURER_SENDERS = setOf("HDFCLI")
+
     private val templates = listOf(
         // ---------- ICICI ----------
         Template(ICICI, "ICICI Bank Acc XX(\\d+) debited Rs\\.? $A on (\\S+) Info ?(.+?)\\. ?Avl Bal Rs\\.? $A") { g, _ ->
@@ -86,6 +89,11 @@ object SmsParser {
         Template(ICICI, "(.+?) refund of Rs\\.? $A credited to (?:your )?ICICI Bank Credit Card XX(\\d+) on (\\S+?)\\.?(?:\\s|$)") { g, _ ->
             SmsTxn("ICICI", CREDIT_CARD, g[3].takeLast(4), date(g[4]), CREDIT, paise(g[2]),
                 counterparty = clean(g[1].substringAfterLast(". ")), channel = "REFUND")
+        },
+        // Card standing instruction (auto-pay subscription) after it has gone through
+        Template(ICICI, "successfully processed payment of INR $A to Merchant (.+?),? as per Standing Instruction \\S+ on (\\S+) for ICICI Bank Credit Card (\\d+)") { g, _ ->
+            SmsTxn("ICICI", CREDIT_CARD, g[4].takeLast(4), date(g[3]), DEBIT, paise(g[1]),
+                counterparty = g[2], channel = "AUTOPAY")
         },
         Template(ICICI, "Payment of Rs\\.? ?$A has been received on your ICICI Bank Credit Card XX(\\d+)(?: through .+?)? on (\\S+?)\\.?(?:\\s|$)") { g, _ ->
             SmsTxn("ICICI", CREDIT_CARD, g[2].takeLast(4), date(g[3]), CREDIT, paise(g[1]),
@@ -178,6 +186,11 @@ object SmsParser {
             SmsTxn("SBI", ACCOUNT, g[1].takeLast(4), date(g[4]), if (g[2].equals("debited", true)) DEBIT else CREDIT,
                 paise(g[3]), counterparty = g[5].trim(), reference = g[6], channel = "TRANSFER")
         },
+        // Mutual fund purchase confirmation: no account or date in the text, so it waits for the bank debit SMS.
+        Template(SBI, "Transaction of Rs\\.? ?$A for (.+?) with reference no\\. (\\S+) is Successful") { g, received ->
+            SmsTxn("SBI", ACCOUNT, null, received, DEBIT, paise(g[1]), counterparty = g[2].trim(), reference = g[3],
+                channel = "MF", confirmationOnly = true)
+        },
         Template(SBI, "Your A/C X*(\\d+) Credited INR $A on (\\S+) -(.+?)\\. Avl Bal INR $A") { g, _ ->
             SmsTxn("SBI", ACCOUNT, g[1].takeLast(4), date(g[3]), CREDIT, paise(g[2]), paise(g[5]),
                 counterparty = g[4].substringAfter(" from ").trim(), channel = "TRANSFER")
@@ -220,6 +233,10 @@ object SmsParser {
         },
 
         // ---------- IndusInd card (payment SMS has no card digits) ----------
+        Template(INDUSIND, "INR $A spent on IndusInd Card XX(\\d+) on (\\d{2}-\\d{2}-\\d{4})[^.]*? at (.+?)\\. Avl Lmt") { g, _ ->
+            SmsTxn("INDUSIND", CREDIT_CARD, g[2].takeLast(4), date(g[3]), DEBIT, paise(g[1]),
+                counterparty = g[4], channel = "CARD")
+        },
         Template(INDUSIND, "Payment of INR $A towards your IndusInd Bank Credit Card on (\\S+)") { g, _ ->
             SmsTxn("INDUSIND", CREDIT_CARD, null, date(g[2].trimEnd('.')), CREDIT, paise(g[1]),
                 counterparty = "Card bill payment", channel = "PAYMENT", isCardBillPayment = true)
@@ -244,6 +261,7 @@ object SmsParser {
         IgnoreRule(ICICI, "has been credited to the beneficiary account", "NEFT confirmation (already counted as a debit)"),
         IgnoreRule(SBI, "bill (?:for|of) .*(?:is due|is generated)|Bill of .* is generated", "mutual fund bill reminder"),
         IgnoreRule(INDUSIND, "EMI option", "EMI offer"),
+        IgnoreRule(null, "to be debited from .* as per Standing Instruction|is due by .*Standing Instruction", "upcoming auto-pay notice (the real debit SMS follows)"),
         IgnoreRule(null, "(?:Pay )?Total Amount Due of .* (?:by|before) |Minimum Amount Due of .* by ", "card bill due reminder"),
         IgnoreRule(null, "requested for|requesting a payment|To make a payment|complete your .* transaction|Pay now|click on the link", "payment request link"),
     )
@@ -265,6 +283,7 @@ object SmsParser {
             if (r.regex.containsMatchIn(text)) return ParseResult.Ignored(r.reason)
         }
         if (header in INVESTMENT_SENDERS) return ParseResult.Ignored("investment update")
+        if (header in INSURER_SENDERS) return ParseResult.Ignored("insurance premium receipt (the bank or card debit is counted)")
         if (header in BANK_SENDERS) return ParseResult.Unrecognised
         // An unknown sender that still talks about an account or card number is shown for review, so a new
         // bank header never makes a transaction disappear silently.
@@ -279,7 +298,7 @@ object SmsParser {
      * naming a known bank is mapped to that bank's main header before templates are matched.
      */
     private fun canonical(header: String): String = when {
-        header in INVESTMENT_SENDERS -> header
+        header in INVESTMENT_SENDERS || header in INSURER_SENDERS -> header
         header in BANK_SENDERS -> header
         "SBI" in header -> "SBIINB"
         "ICICI" in header -> "ICICIB"
