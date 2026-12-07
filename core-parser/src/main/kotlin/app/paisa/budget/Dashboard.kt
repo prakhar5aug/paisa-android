@@ -83,37 +83,28 @@ object Dashboard {
         rows.groupBy { YearMonth.from(it.txn.date) }.mapValues { (_, r) -> r.sumOf { it.budgetPaise } }
 
     /**
-     * Where each budget stands in [month]. A monthly budget compares that month's spends with its amount. A
+     * Where each budget stands in [month]. A spend counts against its minor's line if it has one (Rent),
+     * else its major's. A monthly budget compares that month's spends with its amount. A
      * yearly budget carries forward over the calendar year: it has built up a twelfth for each month from
      * January to [month], less everything spent in those months.
      */
     fun budgets(rows: List<Classified>, budgets: List<Budget>, month: YearMonth): List<BudgetStatus> {
         val spends = rows.filter { it.kind == RowKind.SPEND && it.category != null }
+        val lines = budgets.filter { it.paise > 0 }.map { it.major }
         return budgets.filter { it.paise > 0 }.map { b ->
             val from = if (b.yearly) month.withMonth(1) else month
             val spent = spends.filter {
-                CategoryTree.major(it.category!!).equals(b.major, ignoreCase = true) && YearMonth.from(it.txn.date) in from..month
+                Split.lineOf(it.category!!, lines).equals(b.major, ignoreCase = true) && YearMonth.from(it.txn.date) in from..month
             }.sumOf { it.budgetPaise }
             val built = if (b.yearly) b.perMonthPaise * month.monthValue else b.paise
             BudgetStatus(b, built, spent)
         }
     }
 
-    // ---------- starter budgets ----------
+    // ---------- income ----------
 
-    /** Income the starter budgets assume until a salary is seen. */
+    /** Income the budget plan assumes until the user types one or a salary is seen. */
     const val STARTER_INCOME_PAISE = 1_00_000_00L
-
-    /** Share of monthly income per group, in percent, from the owner's own plan (adds up to 100). */
-    val STARTER_SHARES: List<Pair<String, Int>> = listOf(
-        "Loans & EMI" to 41, "Investments" to 21, "Luxury/Travel" to 10, "Education" to 7, "Groceries" to 5,
-        "Household help" to 4, "Transport" to 3, "Home & Maintenance" to 2, "Entertainment" to 2, "Health" to 2,
-        "Food" to 2, "Bills & Utilities" to 1,
-    )
-
-    /** Monthly budgets that split [incomePaise] by [STARTER_SHARES], rounded to ₹100. */
-    fun starterBudgets(incomePaise: Long): List<Budget> =
-        STARTER_SHARES.map { (major, pct) -> Budget(major, Math.round(incomePaise * pct / 100.0 / 100_00) * 100_00) }
 
     /**
      * Salary for the latest month that has any, counting late-month salary for the next month when
@@ -122,4 +113,8 @@ object Dashboard {
     fun latestSalary(rows: List<Classified>, salaryEarly: Boolean): Long? =
         rows.filter { isSalary(it) }.groupBy { moneyInMonth(it, salaryEarly) }
             .maxByOrNull { it.key }?.value?.sumOf { it.txn.amountPaise }
+
+    /** Salary that counts for [month]. */
+    fun salaryIn(rows: List<Classified>, month: YearMonth, salaryEarly: Boolean): Long =
+        rows.filter { isSalary(it) && moneyInMonth(it, salaryEarly) == month }.sumOf { it.txn.amountPaise }
 }
