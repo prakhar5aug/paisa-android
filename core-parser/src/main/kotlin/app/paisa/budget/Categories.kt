@@ -136,6 +136,7 @@ object Categories {
     fun keywordGuess(t: SmsTxn): Guess? {
         if (t.instrument == Instrument.FASTAG && t.direction == Direction.DEBIT) return Guess("Transport", "FASTag & tolls")
         if (t.channel == "ATM") return Guess("Household help", "Cash withdrawal")
+        if (t.channel == "MF") return Guess("Investments", "Mutual fund SIP")
         return guess(t.counterparty ?: return null)
     }
 

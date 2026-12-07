@@ -135,6 +135,9 @@ object Classifier {
                     else -> Categories.accountDefault(t, defaults)
                 }
             }
+            // A confirmation standing in for a bank debit SMS that hasn't arrived: the user confirms it happened.
+            val waiting = kind == RowKind.SPEND && t.confirmationOnly && !byUser
+            if (waiting) toConfirm = true
             val shares = if (kind == RowKind.SPEND && t.direction == Direction.DEBIT) splits[e.key]?.takeIf { it.isNotEmpty() } else null
             val mine = shares?.let { Splits.myShare(t.amountPaise, it) }
             val forOthers = mine != null && mine <= 0
@@ -148,7 +151,7 @@ object Classifier {
             } else null
             Classified(e, kind, if (kind == RowKind.SPEND || kind == RowKind.MONEY_IN) cat else null,
                 if (kind == RowKind.TRANSFER) pair?.first else null, if (kind == RowKind.TRANSFER) pair?.third else null,
-                reason, byUser, share, toConfirm && !forOthers, forOthers, linkId)
+                if (waiting) "No debit SMS yet: confirm it left your account" else reason, byUser, share, toConfirm && !forOthers, forOthers, linkId)
         }
         // Second pass: a refund takes the category of the purchase it reverses, unless the user chose one.
         return first.map { c ->
