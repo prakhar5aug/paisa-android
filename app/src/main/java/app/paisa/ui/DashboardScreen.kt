@@ -254,6 +254,16 @@ fun DashboardScreen(onOpenLedger: () -> Unit) {
             }
         }
 
+        // Top payees: where the money went, by name.
+        val payees = Insights.payees(rows, month)
+        if (payees.isNotEmpty()) {
+            SectionTitle("Top payees")
+            val biggest = payees.first().paise
+            payees.forEach { p ->
+                BarRow("${p.name} · ${p.count}×", rupeesRound(p.paise), p.paise, biggest)
+            }
+        }
+
         // Yearly policies: how full each one's pot is.
         SectionTitle("Yearly policies", "Add") { policyAt = -1 }
         if (policies.isEmpty()) Hint("Add yearly payments like insurance to see when each is due and what to keep aside.")
@@ -415,6 +425,15 @@ private fun PaceCard(p: Insights.Pace) {
         Text(
             "${rupeesRound(p.spentPaise)} so far · budget ${rupeesRound(p.budgetPaise)} (dashed)",
             style = MaterialTheme.typography.bodySmall, color = muted(), modifier = Modifier.padding(top = 4.dp),
+        )
+        Text(
+            when {
+                p.perDayPaise < 0 -> "Budget used up: ${rupeesRound(p.spentPaise - p.budgetPaise)} over"
+                p.daysLeft == 1 -> "Safe to spend today: ${rupeesRound(p.perDayPaise)}"
+                else -> "Safe to spend: ${rupeesRound(p.perDayPaise)} a day for the ${p.daysLeft} days left"
+            },
+            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp),
+            color = if (p.perDayPaise >= 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
         )
     }
 }

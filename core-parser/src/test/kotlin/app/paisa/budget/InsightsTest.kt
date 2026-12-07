@@ -15,10 +15,10 @@ class InsightsTest {
     private fun row(
         date: String, rupees: Long, kind: RowKind = RowKind.SPEND, category: String? = "Food › Dining out",
         dir: Direction = Direction.DEBIT, bank: String = "HDFC", inst: Instrument = Instrument.CREDIT_CARD, last4: String = "4321",
-        balance: Long? = null, limit: Long? = null,
+        balance: Long? = null, limit: Long? = null, payee: String? = null,
     ): Classified {
         val t = SmsTxn(bank, inst, last4, LocalDate.parse(date), dir, rupees * 100, balancePaise = balance?.times(100),
-            reference = "r${n++}", availableLimitPaise = limit?.times(100))
+            reference = "r${n++}", availableLimitPaise = limit?.times(100), counterparty = payee)
         return Classified(Entry(t.dedupeKey(), t), kind, category, null, null, null, false)
     }
 
@@ -52,6 +52,28 @@ class InsightsTest {
         assertEquals(10, p.cumulative.size)
         assertEquals(rs(300), p.cumulative[1])
         assertNull(Insights.pace(rows, emptyList(), LocalDate.of(2026, 11, 10)))
+    }
+
+    @Test fun safeToSpendSplitsWhatIsLeftOverTheDaysLeft() {
+        val rows = listOf(row("2026-11-02", 1000))
+        val p = Insights.pace(rows, listOf(Budget("Food", rs(3000))), LocalDate.of(2026, 11, 11))!!
+        assertEquals(20, p.daysLeft) // 11th to 30th
+        assertEquals(rs(100), p.perDayPaise) // 2000 left / 20 days
+        val over = Insights.pace(rows + row("2026-11-03", 2500), listOf(Budget("Food", rs(3000))), LocalDate.of(2026, 11, 30))!!
+        assertEquals(1, over.daysLeft)
+        assertEquals(-rs(500), over.perDayPaise)
+    }
+
+    @Test fun payeesRankTheMonthsSpendByName() {
+        val rows = listOf(
+            row("2026-11-02", 300, payee = "Swiggy"), row("2026-11-09", 200, payee = " SWIGGY "),
+            row("2026-11-04", 400, payee = "Uber"), row("2026-11-05", 50, payee = "Chai"),
+            row("2026-11-06", 900), // no name
+            row("2026-10-30", 5000, payee = "Amazon"), // other month
+            row("2026-11-07", 7000, RowKind.TRANSFER, null, payee = "Self"),
+        )
+        val top = Insights.payees(rows, YearMonth.of(2026, 11), top = 2)
+        assertEquals(listOf(Insights.Payee("Swiggy", rs(500), 2), Insights.Payee("Uber", rs(400), 1)), top)
     }
 
     @Test fun policyIsDueOnceAYearAndBuildsUpMonthly() {
