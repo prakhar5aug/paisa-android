@@ -98,6 +98,7 @@ fun SettingsScreen() {
                 TextButton(onClick = { pickFrom = true }) { Text("Change") }
             }
             SampleSection()
+            BackupSection(onImported = { bump++ })
 
             Text("Whose phone is this", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
             Text(
