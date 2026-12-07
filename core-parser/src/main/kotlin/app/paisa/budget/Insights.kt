@@ -126,13 +126,14 @@ object Insights {
 
     /**
      * One line per account seen in SMS: its latest reported balance (bank) or available limit (card),
-     * and money in and out of it in [month], transfers included. Ignored rows are left out.
+     * and money in and out of it in [month], transfers included. Every row counts for the balance, since the
+     * bank's latest figure is live whatever the user left out; only [counted] rows count for in and out.
      */
-    fun accounts(rows: List<Classified>, month: YearMonth): List<AccountLine> =
-        rows.filter { it.kind != RowKind.IGNORED }.groupBy { it.txn.accountKey }.map { (key, list) ->
+    fun accounts(rows: List<Classified>, month: YearMonth, counted: (Classified) -> Boolean = { it.kind != RowKind.IGNORED }): List<AccountLine> =
+        rows.groupBy { it.txn.accountKey }.map { (key, list) ->
             val t = list.first().txn
             val bal = latest(list) { it.balancePaise }?.txn
-            val inMonth = list.filter { YearMonth.from(it.txn.date) == month }
+            val inMonth = list.filter { YearMonth.from(it.txn.date) == month && counted(it) }
             AccountLine(
                 key = key,
                 label = Banks.account(t),

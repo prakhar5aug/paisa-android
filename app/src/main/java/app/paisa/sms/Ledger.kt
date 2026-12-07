@@ -16,7 +16,10 @@ import app.paisa.budget.Settlement
 import app.paisa.budget.Share
 import app.paisa.budget.Splits
 import app.paisa.budget.Suggestion
+import app.paisa.data.AccountMode
 import app.paisa.data.PlanStore
+import app.paisa.data.accountModes
+import app.paisa.data.deletedRows
 import app.paisa.parser.ParseResult
 import app.paisa.parser.SmsParser
 import app.paisa.parser.SmsTxn
@@ -43,6 +46,8 @@ data class LedgerSnapshot(
     val settlements: Map<String, Settlement> = emptyMap(),
     val passLinks: List<PassLink> = emptyList(),
     val writeoffs: Map<Settlement, Long> = emptyMap(),
+    /** Rows the user deleted or whose account they removed: kept only so balances stay live. */
+    val hidden: List<LedgerRow> = emptyList(),
 ) {
     /** Who still owes what for split spends, and credits that look like repayments. */
     val owed: List<Owed> by lazy { Splits.owed(rows.map { it.c }, splits, settlements, writeoffs) }
@@ -102,9 +107,14 @@ object Ledger {
             passLinks, writeoffs,
         )
             .associateBy { it.entry.key }
-        val rows = parsed.map { (t, sms, key) -> LedgerRow(t, sms.rawId, sms.receivedAt, classified.getValue(key)) }
+        val deleted = plan.deletedRows()
+        val removed = plan.accountModes().filterValues { it == AccountMode.REMOVE }.keys
+        val (hidden, rows) = parsed.map { (t, sms, key) -> LedgerRow(t, sms.rawId, sms.receivedAt, classified.getValue(key)) }
+            .sortedWith(compareByDescending<LedgerRow> { it.txn.date }.thenByDescending { it.receivedAt })
+            .partition { it.key in deleted || it.txn.accountKey in removed }
         return LedgerSnapshot(
-            rows = rows.sortedWith(compareByDescending<LedgerRow> { it.txn.date }.thenByDescending { it.receivedAt }),
+            rows = rows,
+            hidden = hidden,
             // The same SMS can be stored twice (live receiver and inbox scan): list it once.
             unrecognised = unrecognised.sortedByDescending { it.receivedAt }.distinctBy { it.sender.takeLast(6).uppercase() to it.body.trim() },
             ignoredCount = ignored,

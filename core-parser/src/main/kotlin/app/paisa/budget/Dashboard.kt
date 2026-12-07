@@ -98,4 +98,28 @@ object Dashboard {
             BudgetStatus(b, built, spent)
         }
     }
+
+    // ---------- starter budgets ----------
+
+    /** Income the starter budgets assume until a salary is seen. */
+    const val STARTER_INCOME_PAISE = 1_00_000_00L
+
+    /** Share of monthly income per group, in percent, from the owner's own plan (adds up to 100). */
+    val STARTER_SHARES: List<Pair<String, Int>> = listOf(
+        "Loans & EMI" to 41, "Investments" to 21, "Luxury/Travel" to 10, "Education" to 7, "Groceries" to 5,
+        "Household help" to 4, "Transport" to 3, "Home & Maintenance" to 2, "Entertainment" to 2, "Health" to 2,
+        "Food" to 2, "Bills & Utilities" to 1,
+    )
+
+    /** Monthly budgets that split [incomePaise] by [STARTER_SHARES], rounded to ₹100. */
+    fun starterBudgets(incomePaise: Long): List<Budget> =
+        STARTER_SHARES.map { (major, pct) -> Budget(major, Math.round(incomePaise * pct / 100.0 / 100_00) * 100_00) }
+
+    /**
+     * Salary for the latest month that has any, counting late-month salary for the next month when
+     * [salaryEarly] is on, or null when no salary has been seen.
+     */
+    fun latestSalary(rows: List<Classified>, salaryEarly: Boolean): Long? =
+        rows.filter { isSalary(it) }.groupBy { moneyInMonth(it, salaryEarly) }
+            .maxByOrNull { it.key }?.value?.sumOf { it.txn.amountPaise }
 }
